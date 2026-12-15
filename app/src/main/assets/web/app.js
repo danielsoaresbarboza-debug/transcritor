@@ -306,7 +306,8 @@ function erroDaPagina(e) {
 
 // perfil que está aberto agora na página escondida (para "Carregar mais" continuar de onde parou)
 let capPerfil = '';
-function capturarPerfil(nome, alvo, continuar) {
+function capturarPerfil(nome, alvo, continuar, opc) {
+  const o = opc || {};
   return exclusivo(async () => {
     const reabrir = !continuar || capPerfil !== nome;
     if (reabrir) {
@@ -317,7 +318,7 @@ function capturarPerfil(nome, alvo, continuar) {
     const meus = () => [...cap.midias.values()].filter((m) => !m.dono || m.dono.toLowerCase() === nome);
     const itens = () => meus().filter((m) => m.ehVideo || m.ehCarrossel);
     const inicio = Date.now();
-    const limite = reabrir && continuar ? 90000 : 50000;
+    const limite = o.tempo || (reabrir && continuar ? 90000 : 50000);
     let ultimo = -1, parado = 0, fim = false;
     while (Date.now() - inicio < limite) {
       await dormir(1500);
@@ -328,6 +329,8 @@ function capturarPerfil(nome, alvo, continuar) {
         if (err) throw err;
       }
       if (n >= alvo) break;
+      if (o.parar && o.parar()) break;
+      if (o.aoProgresso) o.aoProgresso(n);
       if (meus().length) {
         if (n === ultimo) {
           parado++;
@@ -335,7 +338,7 @@ function capturarPerfil(nome, alvo, continuar) {
             // o Instagram às vezes só carrega mais se a página subir e descer de novo
             if (A.igRolarVolta) { A.igRolarVolta(); continue; }
           }
-          if (parado >= 9) { fim = true; break; }
+          if (parado >= (o.paciencia || 9)) { fim = true; break; }
         } else parado = 0;
       } else if (Date.now() - inicio > 25000) break;
       ultimo = n;
@@ -465,6 +468,7 @@ async function buscar(nome) {
   try {
     const r = await buscarPerfil(nome, pref.qtd);
     E.perfil = r.perfil; E.videos = r.videos;
+    marcarNovos();
     E.sel = new Set(r.videos.filter((v) => !jaFeito(v.codigo)).slice(0, pref.qtd).map((v) => v.codigo));
     filtro = 'tudo';
     pintarVideos(r.limitado, r.fim);
@@ -504,6 +508,8 @@ function avatar(p) {
 const ehCarr = (v) => v && v.tipo === 'carrossel';
 let filtro = 'tudo';
 const visiveis = () => {
+  if (filtro === 'top') return E.videos.filter((v) => v.desemp).sort((a, b) => b.desemp.x - a.desemp.x).slice(0, 20);
+  if (filtro === 'novos') return E.videos.filter((v) => v.novo);
   if (filtro === 'curva') return E.videos.filter((v) => v.desemp && v.desemp.x >= 2).sort((a, b) => b.desemp.x - a.desemp.x);
   return E.videos.filter((v) => filtro === 'tudo' || (filtro === 'carrossel') === ehCarr(v));
 };
@@ -570,11 +576,13 @@ function pintarFicha() {
     ${f.categoria || f.bio ? `<div class="bio">${esc([f.categoria, f.bio].filter(Boolean).join(' · '))}</div>` : ''}
     <div class="etqs">${minhas.map((t) => `<button type="button" class="etq" data-tira="${esc(t)}">${esc(t)}<i>×</i></button>`).join('')}
       ${todas.map((t) => `<button type="button" class="etq sug" data-poe="${esc(t)}">+ ${esc(t)}</button>`).join('')}
-      <button type="button" class="etq add" id="btn-etq">+ etiqueta</button></div>`;
+      <button type="button" class="etq add" id="btn-etq">+ etiqueta</button></div>
+    <button type="button" class="acomp-btn ${acomp[p.nome.toLowerCase()] ? 'on' : ''}" id="btn-acomp">${acomp[p.nome.toLowerCase()] ? '★ Acompanhando toda semana' : '☆ Acompanhar este perfil'}</button>`;
   el.classList.remove('oculto');
   const salvar = (lista) => { etiquetas[p.nome.toLowerCase()] = lista; gravar('etiquetas', etiquetas); f.etiquetas = lista; A.toque(); pintarFicha(); };
   $$('[data-tira]', el).forEach((b) => (b.onclick = () => salvar(minhas.filter((t) => t !== b.dataset.tira))));
   $$('[data-poe]', el).forEach((b) => (b.onclick = () => salvar([...minhas, b.dataset.poe])));
+  $('#btn-acomp', el).onclick = alternarAcomp;
   $('#btn-etq', el).onclick = () => {
     const b = $('#btn-etq', el);
     b.outerHTML = '<input class="etq-in" id="in-etq" placeholder="ex.: comunicação" enterkeyhint="done">';
@@ -600,8 +608,12 @@ function pintarVideos(limitado, fim) {
   const bm = $('#btn-mais'); if (bm) bm.onclick = () => { depoisDoLogin = () => buscar(p.nome); A.entrar(); };
   E.ficha = fichaPerfil(p, E.videos);
   pintarFicha();
-  $('#filtros').classList.toggle('oculto', (!nc || !nv) && !E.ficha.foraDaCurva);
+  const temNovos = E.videos.some((v) => v.novo), temTop = E.videos.filter((v) => v.desemp).length >= 12;
+  $('#filtros').classList.toggle('oculto', (!nc || !nv) && !E.ficha.foraDaCurva && !temNovos && !temTop);
   $('#filtros [data-f="curva"]').classList.toggle('oculto', !E.ficha.foraDaCurva);
+  $('#filtros [data-f="top"]').classList.toggle('oculto', !temTop);
+  $('#filtros [data-f="novos"]').classList.toggle('oculto', !temNovos);
+  if (aviso === '' && E.novidade) { $('#aviso-videos').innerHTML = `<div class="aviso-cartao novidade">${E.novidade}</div>`; }
   $$('#filtros button').forEach((b) => b.classList.toggle('sel', b.dataset.f === filtro));
   const lista = visiveis();
   $('#grade').innerHTML = lista.map((v, i) => `
@@ -609,6 +621,7 @@ function pintarVideos(limitado, fim) {
       ${jaFeito(v.codigo) ? `<span class="feito">✓ já ${ehCarr(v) ? 'lido' : 'transcrito'}</span>` : ''}
       ${v.thumb ? `<img loading="lazy" src="${cdn(v.thumb)}" alt="">` : ''}
       <span class="marca-sel"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+      ${v.novo ? '<span class="novo">novo</span>' : ''}
       ${v.desemp && v.desemp.x >= 1.5 ? `<span class="curva ${v.desemp.x >= 2 ? 'alta' : ''}">${v.desemp.x >= 2 ? '🔥 ' : ''}${fmtX(v.desemp.x)}</span>` : ''}
       ${ehCarr(v)
     ? `<span class="dur carr">${IC_CARR}${v.nPaginas ? v.nPaginas + ' pág.' : 'Carrossel'}</span>`
@@ -622,6 +635,7 @@ function pintarVideos(limitado, fim) {
   }));
   const mais = $('#btn-carregar');
   mais.classList.toggle('oculto', !E.videos.length || !temCaptura());
+  if (!investigando) $('#btn-investigar').classList.toggle('oculto', !E.videos.length || !temCaptura());
   mais.disabled = false;
   mais.innerHTML = fim
     ? '<span>O Instagram não mostrou mais posts. Tentar de novo</span>'
@@ -659,6 +673,7 @@ $('#btn-carregar').addEventListener('click', async () => {
     const conhecidos = new Map(E.videos.map((v) => [v.codigo, v]));
     E.videos = r.videos.map((v) => Object.assign(conhecidos.get(v.codigo) || {}, v));
     const novos = E.videos.length - antes;
+    atualizarAcomp();
     pintarVideos(false, r.fim && !novos);
     aviso(novos ? `+${novos} posts carregados` : 'Nenhum post novo apareceu. Espere um pouco e tente de novo.');
   } catch (e) {
@@ -1127,47 +1142,217 @@ async function enviarBinario(nome, mime, blob, compartilhar) {
   for (let i = 0; i < blob.size; i += PED) A.binParte(await blobB64(blob.slice(i, i + PED)));
   return A.binFim(mime, !!compartilhar);
 }
-async function imagensDaSessao(s) {
+// ---------- pacote para IA: um .md enxuto + um mosaico por post ----------
+const MOS_LARG = 1024, MOS_ALT_MAX = 1500, MOS_QUAL = 0.72;
+const TOK_TEXTO = (t) => Math.ceil(t.length / 3.6); // português: ~3,6 caracteres por token
+const TOK_IMG = (w, h) => Math.ceil((w * h) / 750); // conta usada pelo Claude (as outras IAs ficam perto disso)
+const LIMITE_PARTE = { tokens: 60000, imagens: 18 };
+// "impressão digital" 16x16 para descartar quadros quase iguais
+function assinaturaDe(bmp) {
+  const c = document.createElement('canvas'); c.width = 16; c.height = 16;
+  const cx = c.getContext('2d', { willReadFrequently: true });
+  cx.drawImage(bmp, 0, 0, 16, 16);
+  const px = cx.getImageData(0, 0, 16, 16).data, out = new Uint8Array(256);
+  for (let k = 0; k < 256; k++) out[k] = (px[k * 4] * 3 + px[k * 4 + 1] * 6 + px[k * 4 + 2]) / 10;
+  return out;
+}
+const distAss = (a, b) => { let s = 0; for (let k = 0; k < a.length; k++) s += Math.abs(a[k] - b[k]); return s / a.length; };
+function desenharCapa(cx, bmp, x, y, w, h) {
+  const r = Math.max(w / bmp.width, h / bmp.height);
+  const sw = w / r, sh = h / r;
+  cx.drawImage(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, x, y, w, h);
+}
+// tiles: [{ blob, rot }] → [{ blob, w, h, n }] (carrossel com muitas páginas vira mais de um mosaico)
+async function montarMosaicos(tiles, carrossel) {
+  const bmps = [];
+  for (const t of tiles) {
+    try {
+      const b = await createImageBitmap(t.blob);
+      const ass = assinaturaDe(b);
+      if (!carrossel && bmps.some((x) => distAss(x.ass, ass) < 9)) { b.close && b.close(); continue; } // cena repetida
+      bmps.push({ b, ass, rot: t.rot });
+    } catch (e) {}
+  }
+  if (!bmps.length) return [];
+  const porMosaico = carrossel ? 9 : 8;
+  const grupos = [];
+  for (let i = 0; i < bmps.length; i += porMosaico) grupos.push(bmps.slice(i, i + porMosaico));
+  const saida = [];
+  for (const g of grupos) {
+    const n = g.length;
+    const cols = carrossel ? Math.min(3, n) : (n <= 4 ? n : 4);
+    const rows = Math.ceil(n / cols);
+    const gap = 6;
+    const tw = Math.floor((MOS_LARG - gap * (cols + 1)) / cols);
+    const asp = Math.min(1.9, Math.max(0.5, g[0].b.height / g[0].b.width));
+    let th = Math.round(tw * asp);
+    let W = MOS_LARG, H = rows * th + gap * (rows + 1);
+    let esc = 1;
+    if (H > MOS_ALT_MAX) { esc = MOS_ALT_MAX / H; }
+    const c = document.createElement('canvas');
+    c.width = Math.round(W * esc); c.height = Math.round(H * esc);
+    const cx = c.getContext('2d');
+    cx.scale(esc, esc);
+    cx.fillStyle = '#111'; cx.fillRect(0, 0, W, H);
+    g.forEach((t, k) => {
+      const x = gap + (k % cols) * (tw + gap), y = gap + Math.floor(k / cols) * (th + gap);
+      desenharCapa(cx, t.b, x, y, tw, th);
+      if (t.rot) {
+        cx.font = 'bold 24px sans-serif';
+        const lw = cx.measureText(t.rot).width + 16;
+        cx.fillStyle = 'rgba(0,0,0,.72)'; cx.fillRect(x + 6, y + 6, lw, 32);
+        cx.fillStyle = '#fff'; cx.fillText(t.rot, x + 14, y + 31);
+      }
+    });
+    const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', MOS_QUAL));
+    if (blob) saida.push({ blob, w: c.width, h: c.height, n });
+  }
+  bmps.forEach((x) => x.b.close && x.b.close());
+  return saida;
+}
+async function mosaicosDaSessao(s, passo) {
   const imagens = [], mapa = {};
+  const prontos = s.itens.filter((v) => v.estado === 'pronto' && !v.arquivo);
   for (let i = 0; i < s.itens.length; i++) {
     const v = s.itens[i];
     if (v.estado !== 'pronto' || v.arquivo) continue;
+    passo && passo(`Montando imagens ${prontos.indexOf(v) + 1} de ${prontos.length}…`);
     const reg = await IDB.pegar(v.codigo);
     if (reg && reg.trechos && !v.trechos) v.trechos = reg.trechos;
     if (!reg || !reg.arquivos || !reg.arquivos.length) continue;
-    mapa[v.codigo] = {};
-    for (const a of reg.arquivos) {
-      const nome = `${pad2(i + 1)}-${a.nome}`;
-      imagens.push({ nome, blob: a.blob });
-      mapa[v.codigo][a.nome] = 'imagens/' + nome;
-    }
+    const ord = (n) => (/^capa/.test(n) ? 0 : 1);
+    const arqs = reg.arquivos.slice().sort((a, b) => ord(a.nome) - ord(b.nome) || a.nome.localeCompare(b.nome, 'pt', { numeric: true }));
+    const tiles = arqs.map((a) => {
+      let rot = '';
+      if (/^capa/.test(a.nome)) rot = 'capa';
+      else if (/^pag-/.test(a.nome)) rot = 'p.' + parseInt(a.nome.slice(4), 10);
+      else if (/^print-/.test(a.nome)) { const p = (v.prints || []).find((x) => x.nome === a.nome); rot = p ? fmtT(p.t) : ''; }
+      return { blob: a.blob, rot };
+    });
+    const mos = await montarMosaicos(tiles, ehCarr(v));
+    mapa[v.codigo] = [];
+    mos.forEach((m, k) => {
+      const nome = `${pad2(i + 1)}${mos.length > 1 ? '-' + 'abcdefghij'[k] : ''}.jpg`;
+      imagens.push({ nome, blob: m.blob, tokens: TOK_IMG(m.w, m.h), codigo: v.codigo });
+      mapa[v.codigo].push('imagens/' + nome);
+    });
   }
   return { imagens, mapa };
+}
+
+// fala agrupada em blocos de ~10 s (menos marcações, mesmo texto)
+function falaAgrupada(v) {
+  if (!(v.trechos && v.trechos.length && v.trechos[0].ini != null)) return v.transcricao || '(sem fala)';
+  const out = [];
+  let cur = null;
+  for (const x of v.trechos) {
+    if (!cur || (x.ini ?? 0) - cur.ini >= 10) { cur = { ini: x.ini ?? 0, t: x.texto }; out.push(cur); } else cur.t += ' ' + x.texto;
+  }
+  return out.map((x) => `[${fmtT(x.ini)}] ${x.t}`).join('\n');
+}
+const desempCurto = (d) => (d ? `${d.x >= 2 ? '🔥 ' : ''}${fmtX(d.x)} ${d.base === 'views' ? 'views' : 'curt.'}` : '');
+function linhaMeta(v) {
+  const c = ehCarr(v);
+  const nPag = v.nPaginas || (v.paginas && v.paginas.length) || 0;
+  const cortesN = v.cortes ? v.cortes.length : v.cortesN;
+  return [
+    c ? `Carrossel ${nPag ? nPag + ' pág.' : ''}`.trim() : `Vídeo ${fmtDur(v.duracao) || ''}`.trim(),
+    v.data ? new Date(v.data * 1000).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '',
+    v.views ? fmtNum(v.views) + ' views' : '', v.curtidas != null ? fmtNum(v.curtidas) + ' curt.' : '', v.comentarios != null ? fmtNum(v.comentarios) + ' coment.' : '',
+    v.compartilhamentos ? fmtNum(v.compartilhamentos) + ' compart.' : '',
+    desempCurto(v.desemp), !c && v.cortesMin != null ? `${String(v.cortesMin).replace('.', ',')} cortes/min` : (!c && cortesN != null ? `${cortesN} cortes` : ''),
+    v.audio ? '♪ ' + v.audio : '', v.coautores ? 'com ' + v.coautores : '',
+  ].filter(Boolean).join(' · ');
+}
+function blocoIA(v, i, imgs, perfil) {
+  const c = ehCarr(v);
+  const l = [`## ${i + 1}. ${tituloDe(v, i)}`];
+  if (v.arquivo) { l.push(`Arquivo: ${nomeArq(v)}`, 'Fala:', falaAgrupada(v), ''); return l; }
+  l.push(linhaMeta(v));
+  l.push(`instagram.com/${c ? 'p' : 'reel'}/${v.codigo}${perfil ? ' · @' + perfil : ''}`);
+  if (imgs && imgs.length) l.push(`Imagem: ${imgs.join(', ')}`);
+  const head = headlineDe(v), fala = v.falaInicio || falaInicial(v);
+  if (head || fala) l.push(`Gancho: ${[head ? `headline "${head}"` : '', fala ? `fala "${fala}"` : ''].filter(Boolean).join(' · ')}`);
+  if (c) {
+    l.push('Páginas:');
+    (v.paginas || []).forEach((p, k) => l.push(`p${k + 1}: ${umaLinha(p.texto) || '(sem texto)'}`));
+  } else {
+    l.push('Fala:', falaAgrupada(v));
+  }
+  if (v.descricao) l.push(`Legenda: ${umaLinha(v.descricao)}`);
+  l.push('');
+  return l;
+}
+const GUIA_IA = '> Para a IA: referências de um perfil do Instagram. Cada post traz métricas, desempenho ("🔥 3,2× views" = 3,2 vezes a mediana do perfil), gancho (headline da capa + primeiros 3 s de fala), fala com tempo e legenda. As imagens em imagens/ são mosaicos: capa + um quadro por cena (tempo no canto) ou as páginas do carrossel (p.1, p.2…). Use tudo para achar os padrões de gancho, estrutura, edição e formato que explicam o desempenho.';
+function fichaCurta(f, etqs) {
+  if (!f) return '';
+  return [f.seguidores != null ? fmtNum(f.seguidores) + ' seguidores' : '', f.postsPorSemana != null ? String(f.postsPorSemana).replace('.', ',') + ' posts/sem' : '',
+    f.medianaViews ? 'mediana ' + fmtNum(f.medianaViews) + ' views' : '', f.engajamento != null ? 'engaj. ' + String(f.engajamento).replace('.', ',') + '%' : '',
+    f.categoria || '', etqs && etqs.length ? 'etiquetas: ' + etqs.join(', ') : ''].filter(Boolean).join(' · ') + (f.bio ? `\nBio: ${umaLinha(f.bio)}` : '');
+}
+function gerarMdIA(s, itens, mapa, parte, total) {
+  const p = s.perfil;
+  const l = [`# @${p.nome} · referências${total > 1 ? ` (parte ${parte} de ${total})` : ''}`,
+    `Coletado em ${new Date(s.fim || Date.now()).toLocaleDateString('pt-BR')} · instagram.com/${p.nome}`, '', GUIA_IA, ''];
+  const fc = fichaCurta(s.ficha, etiquetasDe(p.nome));
+  if (fc) l.push('Perfil: ' + fc, '');
+  l.push('| # | Tipo | Desempenho | Gancho |', '|---|---|---|---|');
+  itens.forEach(({ v, i }) => l.push(`| ${i + 1} | ${ehCarr(v) ? 'carrossel' : 'vídeo'} | ${desempCurto(v.desemp) || (v.views ? fmtNum(v.views) + ' views' : '-')} | ${(headlineDe(v) || falaInicial(v) || tituloDe(v, i)).replace(/\|/g, '/').slice(0, 70)} |`));
+  l.push('');
+  itens.forEach(({ v, i }) => l.push(...blocoIA(v, i, mapa[v.codigo], null)));
+  return l.join('\n');
+}
+// divide em partes quando passa do que uma conversa aguenta bem
+function dividirPartes(s, mapa, imagens) {
+  const itens = s.itens.map((v, i) => ({ v, i })).filter(({ v }) => v.estado === 'pronto' && !v.arquivo);
+  const tokImg = (v) => imagens.filter((m) => m.codigo === v.codigo).reduce((a, m) => a + m.tokens, 0);
+  const nImg = (v) => (mapa[v.codigo] || []).length;
+  const partes = [];
+  let atual = [], tok = 1500, ni = 0;
+  for (const it of itens) {
+    const t = TOK_TEXTO(blocoIA(it.v, it.i, mapa[it.v.codigo], null).join('\n')) + tokImg(it.v);
+    if (atual.length && (tok + t > LIMITE_PARTE.tokens || ni + nImg(it.v) > LIMITE_PARTE.imagens)) { partes.push(atual); atual = []; tok = 1500; ni = 0; }
+    atual.push(it); tok += t; ni += nImg(it.v);
+  }
+  if (atual.length) partes.push(atual);
+  return partes;
 }
 async function exportarPacote() {
   const s = E.sessao;
   const btn = $('#btn-pacote');
   if (!s || btn.disabled) return;
   btn.disabled = true; A.toque();
-  aviso('Montando o pacote…');
+  const rotulo = $('#btn-pacote span');
   try {
     const base = nomeArquivo(s).replace(/\.md$/, '');
-    const { imagens, mapa } = await imagensDaSessao(s);
-    const md = gerarMd(s, { imagens: mapa });
-    const mdBlob = new Blob([md], { type: 'text/markdown' });
-    const jsonBlob = new Blob([gerarJson(s, mapa)], { type: 'application/json' });
+    const { imagens, mapa } = await mosaicosDaSessao(s, (t) => { rotulo.textContent = t; });
+    rotulo.textContent = 'Montando o texto…';
+    const partes = dividirPartes(s, mapa, imagens);
+    const arquivos = [];
+    let tokens = 0;
+    partes.forEach((it, k) => {
+      const md = gerarMdIA(s, it, mapa, k + 1, partes.length);
+      tokens += TOK_TEXTO(md);
+      arquivos.push({ nome: partes.length > 1 ? `${base}-parte-${k + 1}.md` : `${base}.md`, blob: new Blob([md], { type: 'text/markdown' }) });
+    });
+    tokens += imagens.reduce((a, m) => a + m.tokens, 0);
+    rotulo.textContent = 'Salvando…';
     if (A.salvarEm) {
-      A.salvarEm(base, base + '.md', 'text/markdown', await blobB64(mdBlob));
-      A.salvarEm(base, base + '.json', 'application/json', await blobB64(jsonBlob));
-      for (const im of imagens) A.salvarEm(base + '/imagens', im.nome, im.blob.type || 'image/jpeg', await blobB64(im.blob));
+      for (const a of arquivos) A.salvarEm(base, a.nome, 'text/markdown', await blobB64(a.blob));
+      for (const im of imagens) A.salvarEm(base + '/imagens', im.nome, 'image/jpeg', await blobB64(im.blob));
     }
-    const zip = await montarZip([{ nome: base + '.md', blob: mdBlob }, { nome: base + '.json', blob: jsonBlob }, ...imagens.map((im) => ({ nome: 'imagens/' + im.nome, blob: im.blob }))]);
+    const zip = await montarZip([...arquivos, ...imagens.map((im) => ({ nome: 'imagens/' + im.nome, blob: im.blob }))]);
     if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = base + '.zip'; a.click(); }
-    aviso(`${imagens.length} imagens · salvo em Downloads › Transcritor › ${base}`);
+    const resumo = `≈ ${fmtNum(tokens) || tokens} tokens · ${imagens.length} imagens${partes.length > 1 ? ` · ${partes.length} partes` : ''}`;
+    s.resumoPacote = resumo;
+    aviso(`${resumo} · salvo em Downloads › Transcritor › ${base}`);
   } catch (e) {
     aviso('Não consegui montar o pacote: ' + ((e && e.message) || 'erro'));
-  } finally { btn.disabled = false; }
+  } finally {
+    btn.disabled = false;
+    rotulo.textContent = s.resumoPacote ? `Pacote para IA · ${s.resumoPacote.split(' · ')[0]}` : 'Pacote para IA';
+  }
 }
 const MOTOR = 'https://claude.ai/code/artifact/d7acb9a6-714c-48f6-957f-1f8fdb246853';
 function levarAoMotor() {
@@ -1179,6 +1364,103 @@ function levarAoMotor() {
 }
 $('#btn-pacote').addEventListener('click', exportarPacote);
 $('#btn-motor').addEventListener('click', levarAoMotor);
+
+// ---------- modo investigação: lê o feed inteiro e ranqueia ----------
+let investigando = false, pararInvestigacao = false;
+$('#btn-investigar').addEventListener('click', async () => {
+  const b = $('#btn-investigar');
+  if (!E.perfil) return;
+  if (investigando) { pararInvestigacao = true; b.innerHTML = '<span>Parando…</span>'; return; }
+  investigando = true; pararInvestigacao = false; A.toque();
+  A.manterTelaLigada(true);
+  const antes = E.videos.length;
+  b.classList.add('ativo');
+  b.innerHTML = '<span>🔎 Investigando… toque para parar</span>';
+  try {
+    const r = await capturarPerfil(E.perfil.nome, 600, true, {
+      tempo: 10 * 60000, paciencia: 14,
+      parar: () => pararInvestigacao,
+      aoProgresso: (n) => { b.innerHTML = `<span>🔎 ${n} posts lidos · toque para parar</span>`; },
+    });
+    const conhecidos = new Map(E.videos.map((v) => [v.codigo, v]));
+    E.videos = r.videos.map((v) => Object.assign(conhecidos.get(v.codigo) || {}, v));
+    marcarNovos(true);
+    filtro = 'tudo';
+    pintarVideos(false, r.fim);
+    if (E.ficha && E.ficha.foraDaCurva) filtro = 'curva';
+    else if (E.videos.filter((v) => v.desemp).length >= 12) filtro = 'top';
+    pintarVideos(false, r.fim);
+    $('.rolagem', $('#v-videos')).scrollTop = 0;
+    aviso(`${E.videos.length} posts lidos (+${E.videos.length - antes}) · ${E.ficha ? E.ficha.foraDaCurva : 0} fora da curva`);
+  } catch (e) {
+    if (e instanceof ErroLimite) aviso('O Instagram pediu uma pausa. O que já foi lido continua aqui.');
+    else if (e instanceof ErroLogin) { depoisDoLogin = null; abrirFolha('f-login'); }
+    else aviso('A investigação parou: ' + ((e && e.message) || 'erro'));
+  } finally {
+    investigando = false; A.manterTelaLigada(false);
+    b.classList.remove('ativo');
+    b.innerHTML = '<span>🔎 Investigar o feed inteiro</span>';
+  }
+});
+
+// ---------- acompanhamento semanal de perfis ----------
+let acomp = ler('acomp', {});
+const DIA = 86400000;
+const diasDesde = (ts) => Math.floor((Date.now() - ts) / DIA);
+const txtDias = (d) => (d <= 0 ? 'hoje' : d === 1 ? 'ontem' : `há ${d} dias`);
+function marcarNovos(semAviso) {
+  const p = E.perfil;
+  E.novidade = '';
+  if (!p) return;
+  const a = acomp[p.nome.toLowerCase()];
+  if (!a) { E.videos.forEach((v) => { v.novo = false; }); return; }
+  calcularDesempenho(E.videos);
+  const conhecidos = new Set(a.codigos || []);
+  const maisAntigoConhecido = Math.min(...E.videos.filter((v) => conhecidos.has(v.codigo) && v.data).map((v) => v.data), Infinity);
+  const novos = E.videos.filter((v) => !conhecidos.has(v.codigo) && (!v.data || maisAntigoConhecido === Infinity || v.data > maisAntigoConhecido));
+  E.videos.forEach((v) => { v.novo = novos.includes(v); });
+  if (!semAviso) {
+    const fogo = novos.filter((v) => v.desemp && v.desemp.x >= 2).length;
+    E.novidade = novos.length
+      ? `<b>Desde a última visita (${txtDias(diasDesde(a.visto))}):</b> ${novos.length} post${novos.length > 1 ? 's' : ''} novo${novos.length > 1 ? 's' : ''}${fogo ? ` · ${fogo} 🔥 fora da curva` : ''}. Use o filtro "Novos".`
+      : `<b>Nada novo</b> desde a última visita (${txtDias(diasDesde(a.visto))}).`;
+  }
+  atualizarAcomp();
+}
+function atualizarAcomp() {
+  const p = E.perfil;
+  if (!p) return;
+  const k = p.nome.toLowerCase(), a = acomp[k];
+  if (!a) return;
+  const cod = new Set(a.codigos || []);
+  E.videos.forEach((v) => cod.add(v.codigo));
+  a.codigos = [...cod].slice(-800);
+  a.visto = Date.now();
+  a.titulo = p.titulo || p.nome; a.foto = p.foto || '';
+  const f = fichaPerfil(p, E.videos);
+  a.ficha = { seguidores: f.seguidores, medianaViews: f.medianaViews, em: Date.now() };
+  gravar('acomp', acomp); pintarAcomp();
+}
+function alternarAcomp() {
+  const p = E.perfil; if (!p) return;
+  const k = p.nome.toLowerCase();
+  if (acomp[k]) { delete acomp[k]; aviso(`Parou de acompanhar @${p.nome}`); }
+  else { acomp[k] = { desde: Date.now(), visto: Date.now(), codigos: E.videos.map((v) => v.codigo) }; aviso(`Acompanhando @${p.nome}. Volte em 7 dias para ver as novidades.`); }
+  gravar('acomp', acomp); A.toque(); pintarFicha(); pintarAcomp();
+}
+function pintarAcomp() {
+  const ks = Object.keys(acomp).sort((x, y) => acomp[x].visto - acomp[y].visto);
+  $('#bloco-acomp').classList.toggle('oculto', !ks.length);
+  $('#lista-acomp').innerHTML = ks.map((k) => {
+    const a = acomp[k], d = diasDesde(a.visto);
+    return `<button type="button" class="recente ${d >= 7 ? 'vencido' : ''}" data-ac="${esc(k)}"><span class="av">${esc(k[0].toUpperCase())}</span>
+      <div><b>@${esc(k)}</b><small>${d >= 7 ? '⏰ hora de atualizar · ' : ''}visto ${txtDias(d)}${a.ficha && a.ficha.seguidores ? ' · ' + fmtNum(a.ficha.seguidores) + ' seguidores' : ''}</small></div>
+      <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>`;
+  }).join('');
+  $$('#lista-acomp [data-ac]').forEach((b) => b.addEventListener('click', () => { $('#in-perfil').value = b.dataset.ac; buscar(b.dataset.ac); }));
+  const vencidos = ks.filter((k) => diasDesde(acomp[k].visto) >= 7).length;
+  $('#acomp-tit').textContent = vencidos ? `Acompanhando · ${vencidos} para atualizar` : 'Acompanhando';
+}
 
 // ---------- sessão de transcrição ----------
 $('#btn-transcrever').addEventListener('click', () => {
@@ -1583,54 +1865,17 @@ function gerarMd(s, opts) {
   });
   return linhas.join('\n');
 }
-// ficha em campos fixos para o chat montar o banco de dados (as imagens ficam na pasta imagens/)
-function gerarJson(s, mapa) {
-  const p = s.perfil;
-  const posts = s.itens.map((v, i) => ({ v, i })).filter(({ v }) => v.estado === 'pronto' && !v.arquivo).map(({ v, i }) => {
-    const im = (mapa && mapa[v.codigo]) || {};
-    const nomes = Object.keys(im);
-    const capa = nomes.find((n) => /^capa\./.test(n));
-    return {
-      ordem: i + 1, codigo: v.codigo, tipo: ehCarr(v) ? 'carrossel' : 'video', link: linkPost(v), titulo: tituloDe(v, i),
-      publicado: v.data ? new Date(v.data * 1000).toISOString() : null, duracao_s: ehCarr(v) ? null : (v.duracao || null),
-      paginas: ehCarr(v) ? (v.nPaginas || (v.paginas || []).length || null) : null,
-      metricas: { views: v.views ?? null, curtidas: v.curtidas ?? null, comentarios: v.comentarios ?? null, compartilhamentos: v.compartilhamentos ?? null },
-      desempenho: v.desemp ? { vezes_a_mediana: v.desemp.x, base: v.desemp.base, fora_da_curva: v.desemp.x >= 2 } : null,
-      gancho: { headline: headlineDe(v) || null, fala_inicial: falaInicial(v) || null },
-      legenda: v.descricao || '', hashtags: hashtagsDe(v.descricao), mencoes: mencoesDe(v.descricao),
-      audio: v.audio || null, coautores: v.coautores || null, local: v.local || null,
-      transcricao: ehCarr(v) ? null : (v.transcricao || ''),
-      falas: !ehCarr(v) && v.trechos ? v.trechos : null,
-      texto_capa: v.capaTexto || null,
-      edicao: ehCarr(v) || !v.cortes ? null : { cortes: v.cortes.length, por_minuto: v.cortesMin ?? null, tempos_s: v.cortes },
-      imagens: {
-        capa: capa ? im[capa] : null,
-        prints: nomes.filter((n) => /^print-/.test(n)).map((n) => ({ arquivo: im[n], tempo_s: ((v.prints || []).find((x) => x.nome === n) || {}).t ?? null })),
-      },
-      paginas_texto: ehCarr(v) ? (v.paginas || []).map((pg, k) => ({ pagina: k + 1, texto: pg.texto || '', imagem: im[nomes.find((n) => n.startsWith(`pag-${pad2(k + 1)}.`))] || null })) : null,
-    };
-  });
-  return JSON.stringify({
-    perfil: { usuario: p.nome, nome: p.titulo || p.nome, link: `https://www.instagram.com/${p.nome}/`, etiquetas: etiquetasDe(p.nome), ...(s.ficha || {}) },
-    coletado_em: new Date(s.fim || Date.now()).toISOString(),
-    posts,
-  }, null, 2);
-}
 function nomeArquivo(s) {
   const d = new Date(s.fim || Date.now()), z = (n) => String(n).padStart(2, '0');
   return `${s.perfil.nome}-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.md`;
 }
 function gerarMdAcumulado() {
   const lista = acumulado();
-  const agora = new Date();
   const perfis = [...new Set(lista.map((m) => (m.arquivo ? 'arquivos do celular' : '@' + m.perfil)))];
-  const linhas = [
-    `# Transcrições · acumulado (${perfis.join(', ')})`,
-    `Atualizado em ${agora.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${lista.length} posts (os ${pref.limite} mais recentes)`,
-    '', '---', '',
-  ];
-  lista.forEach((m, i) => linhas.push(...blocoMd(m, i, null, m.arquivo ? null : m.perfil)));
-  return linhas.join('\n');
+  const l = [`# Referências · acumulado (${perfis.join(', ')})`,
+    `Atualizado em ${new Date().toLocaleDateString('pt-BR')} · ${lista.length} posts (os ${pref.limite} mais recentes)`, '', GUIA_IA.replace(' As imagens em imagens/ são mosaicos: capa + um quadro por cena (tempo no canto) ou as páginas do carrossel (p.1, p.2…).', ''), ''];
+  lista.forEach((m, i) => l.push(...blocoIA(m, i, null, m.arquivo ? null : m.perfil)));
+  return l.join('\n');
 }
 $('#btn-enviar').addEventListener('click', () => { A.toque(); A.compartilhar('Transcricoes-acumulado.md', gerarMdAcumulado()); });
 $('#btn-copiar-tudo').addEventListener('click', () => { A.copiar(gerarMdAcumulado()); aviso(`Arquivo acumulado copiado (${acumulado().length} vídeos)`); });
@@ -1856,6 +2101,6 @@ window.aoAtualizacao = (estado, pct, msg) => {
 $('#btn-checar').addEventListener('click', () => { A.toque(); checarAtualizacao(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checarAtualizacao(false); });
 
-pintarQtd(); pintarAjustes(); atualizarConta(); pintarRecentes();
+pintarQtd(); pintarAjustes(); atualizarConta(); pintarRecentes(); pintarAcomp();
 setTimeout(() => checarAtualizacao(false), 1500);
 restaurarSessao();

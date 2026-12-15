@@ -74,6 +74,10 @@
       <div><b>Atalho:</b> no Instagram, toque em <b>Compartilhar</b> num perfil ou num reel e escolha <b>Transcritor</b>. Na galeria, compartilhe um vídeo com o <b>Transcritor</b> para transcrever na hora.</div>
     </div>
 
+    <div id="bloco-acomp" class="recentes oculto">
+      <div class="secao-titulo" id="acomp-tit">Acompanhando</div>
+      <div id="lista-acomp"></div>
+    </div>
     <div id="bloco-recentes" class="recentes oculto">
       <div class="secao-titulo">Recentes</div>
       <div id="lista-recentes"></div>
@@ -124,9 +128,12 @@
       <button type="button" data-f="video">Vídeos</button>
       <button type="button" data-f="carrossel">Carrosséis</button>
       <button type="button" data-f="curva">🔥 Fora da curva</button>
+      <button type="button" data-f="top">🏆 Top 20</button>
+      <button type="button" data-f="novos">Novos</button>
     </div>
     <div class="grade" id="grade"></div>
     <button type="button" class="secundario carregar oculto" id="btn-carregar"><span>Carregar mais posts</span></button>
+    <button type="button" class="secundario carregar investigar" id="btn-investigar"><span>🔎 Investigar o feed inteiro</span></button>
     <div class="respiro"></div>
   </div>
   <footer class="rodape">
@@ -148,7 +155,7 @@
       <div class="pp-sub" id="pp-sub"></div>
     </div>
     <div class="acoes-sessao oculto" id="acoes-sessao">
-      <button class="secundario" id="btn-pacote" type="button"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Pacote .md + imagens</span></button>
+      <button class="secundario" id="btn-pacote" type="button"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Pacote para IA</span></button>
       <button class="secundario destaque" id="btn-motor" type="button"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span>Levar ao Motor</span></button>
     </div>
     <div id="lista-res"></div>
