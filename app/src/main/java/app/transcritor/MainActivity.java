@@ -630,8 +630,8 @@ public class MainActivity extends Activity {
                     try (OutputStream out = c.getOutputStream()) {
                         StringBuilder campos = new StringBuilder();
                         String[][] f = idioma == null || idioma.isEmpty() || "auto".equals(idioma)
-                                ? new String[][]{{"model", "whisper-large-v3-turbo"}, {"response_format", "json"}, {"temperature", "0"}}
-                                : new String[][]{{"model", "whisper-large-v3-turbo"}, {"response_format", "json"}, {"temperature", "0"}, {"language", idioma}};
+                                ? new String[][]{{"model", "whisper-large-v3-turbo"}, {"response_format", "verbose_json"}, {"temperature", "0"}}
+                                : new String[][]{{"model", "whisper-large-v3-turbo"}, {"response_format", "verbose_json"}, {"temperature", "0"}, {"language", idioma}};
                         for (String[] kv : f) {
                             campos.append("--").append(limite).append("\r\n")
                                     .append("Content-Disposition: form-data; name=\"").append(kv[0]).append("\"\r\n\r\n")

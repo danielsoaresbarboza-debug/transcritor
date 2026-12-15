@@ -29,6 +29,10 @@ function lembrar(v, perfil) {
     tipo: v.tipo || undefined, capaTexto: v.capaTexto || undefined, nPaginas: v.nPaginas || undefined,
     paginas: v.tipo === 'carrossel' ? (v.paginas || []).map((p) => ({ texto: p.texto || '' })) : undefined,
     imgs: v.imgs && v.imgs.length ? v.imgs : undefined,
+    curtidas: v.curtidas ?? undefined, comentarios: v.comentarios ?? undefined, compartilhamentos: v.compartilhamentos ?? undefined,
+    audio: v.audio || undefined, coautores: v.coautores || undefined, desemp: v.desemp || undefined,
+    prints: v.prints && v.prints.length ? v.prints : undefined, cortesN: v.cortes ? v.cortes.length : undefined, cortesMin: v.cortesMin ?? undefined,
+    falaInicio: falaInicial(v) || undefined,
   };
   const chaves = Object.keys(memoria);
   if (chaves.length > 400) chaves.sort((a, b) => memoria[a].em - memoria[b].em).slice(0, chaves.length - 400).forEach((k) => delete memoria[k]);
@@ -140,6 +144,24 @@ $('#btn-colar-chave').addEventListener('click', () => {
   const t = (A.colar ? A.colar() : '').trim();
   if (!/^gsk_/.test(t)) return aviso('Copie a chave no site do Groq (começa com gsk_)');
   pref.chave = t; salvarPref(); pintarAjustes(); aviso('Chave salva ⚡');
+});
+$('#btn-testar-chave').addEventListener('click', async () => {
+  const t = $('#txt-teste-chave'), b = $('#btn-testar-chave');
+  const chave = $('#in-chave').value.trim();
+  if (!chave) { t.className = 'erro'; t.textContent = 'Cole a chave primeiro'; return; }
+  if (!A.groq) { t.className = 'erro'; t.textContent = 'Só funciona no app'; return; }
+  pref.chave = chave; salvarPref();
+  b.disabled = true; t.className = ''; t.textContent = 'Testando…'; A.toque();
+  const audio = new Float32Array(16000);
+  for (let i = 0; i < audio.length; i++) audio[i] = Math.sin((i * 2 * Math.PI * 440) / 16000) * 0.1;
+  try {
+    await transcreverGroqUm(audio, 0);
+    pref.turbo = true; salvarPref();
+    t.className = 'ok'; t.textContent = 'Funcionando ✓ turbo ligado';
+  } catch (e) {
+    t.className = 'erro';
+    t.textContent = e instanceof ErroChave ? 'Chave recusada. Confira se copiou inteira.' : 'Falhou: ' + ((e && e.message) || 'sem resposta').slice(0, 50);
+  } finally { b.disabled = false; }
 });
 $('#btn-criar-chave').addEventListener('click', () => A.abrirLink('https://console.groq.com/keys'));
 $('#btn-ajustes').addEventListener('click', () => { pintarAjustes(); abrirFolha('f-ajustes'); });
@@ -330,7 +352,7 @@ function capturarPerfil(nome, alvo, continuar) {
     if (u.privado && !meus().length) throw new ErroPrivado();
     const lista = itens().sort((a, b) => (b.data || 0) - (a.data || 0));
     return {
-      perfil: { nome, titulo: u.full_name || nome, foto: u.foto || '' },
+      perfil: { nome, titulo: u.full_name || nome, foto: u.foto || '', seguidores: u.seguidores ?? null, seguindo: u.seguindo ?? null, totalPosts: u.totalPosts ?? null, bio: u.bio || '', categoria: u.categoria || '', site: u.site || '', verificado: !!u.verificado },
       videos: lista.map(paraItem),
       limitado: false,
       fim,
@@ -342,6 +364,8 @@ function paraItem(m) {
     codigo: m.codigo, tipo: m.ehCarrossel ? 'carrossel' : 'video', thumb: m.thumb, capa: m.capa || m.thumb,
     video: m.ehCarrossel ? null : (m.video || null), descricao: m.descricao || '', data: m.data, duracao: m.duracao, views: m.views,
     nPaginas: m.nPaginas || (m.paginas ? m.paginas.length : null), paginas: m.paginas ? m.paginas.map((p) => ({ img: p.img, video: p.video })) : null,
+    curtidas: m.curtidas ?? null, comentarios: m.comentarios ?? null, compartilhamentos: m.compartilhamentos ?? null,
+    audio: m.audio || null, coautores: m.coautores || null, local: m.local || null, fixado: !!m.fixado,
   };
 }
 
@@ -479,7 +503,88 @@ function avatar(p) {
 
 const ehCarr = (v) => v && v.tipo === 'carrossel';
 let filtro = 'tudo';
-const visiveis = () => E.videos.filter((v) => filtro === 'tudo' || (filtro === 'carrossel') === ehCarr(v));
+const visiveis = () => {
+  if (filtro === 'curva') return E.videos.filter((v) => v.desemp && v.desemp.x >= 2).sort((a, b) => b.desemp.x - a.desemp.x);
+  return E.videos.filter((v) => filtro === 'tudo' || (filtro === 'carrossel') === ehCarr(v));
+};
+
+// ---------- análise: desempenho, ficha do perfil e etiquetas ----------
+const mediana = (xs) => {
+  const a = xs.filter((x) => typeof x === 'number' && x > 0).sort((p, q) => p - q);
+  if (!a.length) return null;
+  const m = a.length >> 1;
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+};
+const fmtX = (x) => String(x).replace('.', ',') + '×';
+// compara cada post com a mediana do próprio perfil (vídeo: views; carrossel: curtidas)
+function calcularDesempenho(lista) {
+  const vids = lista.filter((v) => !ehCarr(v)), carrs = lista.filter(ehCarr);
+  const medViews = mediana(vids.map((v) => v.views));
+  const medCurtV = mediana(vids.map((v) => v.curtidas));
+  const medCurtC = carrs.filter((v) => v.curtidas).length >= 3 ? mediana(carrs.map((v) => v.curtidas)) : mediana(lista.map((v) => v.curtidas));
+  for (const v of lista) {
+    let x = null, base = '';
+    if (!ehCarr(v) && v.views && medViews && vids.filter((y) => y.views).length >= 3) { x = v.views / medViews; base = 'views'; }
+    else if (v.curtidas && (ehCarr(v) ? medCurtC : medCurtV)) { x = v.curtidas / (ehCarr(v) ? medCurtC : medCurtV); base = 'curtidas'; }
+    v.desemp = x ? { x: Math.round(x * 10) / 10, base } : null;
+  }
+  return { medViews, medCurtV, medCurtC };
+}
+let etiquetas = ler('etiquetas', {});
+const etiquetasDe = (nome) => etiquetas[(nome || '').toLowerCase()] || [];
+function fichaPerfil(p, lista) {
+  const m = calcularDesempenho(lista);
+  const datas = lista.map((v) => v.data).filter(Boolean).sort((a, b) => a - b);
+  let porSemana = null;
+  if (datas.length >= 3) {
+    const dias = (datas[datas.length - 1] - datas[0]) / 86400;
+    if (dias > 0) porSemana = Math.round(((datas.length - 1) / dias) * 7 * 10) / 10;
+  }
+  const nc = lista.filter(ehCarr).length;
+  const eng = p.seguidores ? mediana(lista.map((v) => (v.curtidas != null ? ((v.curtidas + (v.comentarios || 0)) / p.seguidores) * 100 : null))) : null;
+  return {
+    seguidores: p.seguidores ?? null, seguindo: p.seguindo ?? null, totalPosts: p.totalPosts ?? null,
+    bio: p.bio || '', categoria: p.categoria || '', site: p.site || '', verificado: !!p.verificado,
+    analisados: lista.length, videos: lista.length - nc, carrosseis: nc, postsPorSemana: porSemana,
+    medianaViews: m.medViews ? Math.round(m.medViews) : null, medianaCurtidasVideo: m.medCurtV ? Math.round(m.medCurtV) : null,
+    medianaCurtidasCarrossel: m.medCurtC && lista.filter((v) => ehCarr(v) && v.curtidas).length >= 3 ? Math.round(m.medCurtC) : null,
+    engajamento: eng ? Math.round(eng * 100) / 100 : null,
+    foraDaCurva: lista.filter((v) => v.desemp && v.desemp.x >= 2).length,
+    etiquetas: etiquetasDe(p.nome),
+  };
+}
+function pintarFicha() {
+  const p = E.perfil, f = E.ficha, el = $('#ficha');
+  if (!p || !f || !E.videos.length) { el.classList.add('oculto'); return; }
+  const it = [
+    f.seguidores != null ? `<span><b>${fmtNum(f.seguidores)}</b> seguidores</span>` : '',
+    f.totalPosts != null ? `<span><b>${fmtNum(f.totalPosts)}</b> posts</span>` : '',
+    f.postsPorSemana != null ? `<span><b>${String(f.postsPorSemana).replace('.', ',')}</b> posts/semana</span>` : '',
+    f.medianaViews ? `<span>mediana <b>${fmtNum(f.medianaViews)}</b> views</span>` : '',
+    f.engajamento != null ? `<span>engajamento <b>${String(f.engajamento).replace('.', ',')}%</b></span>` : '',
+    f.foraDaCurva ? `<span>🔥 <b>${f.foraDaCurva}</b> fora da curva</span>` : '',
+  ].filter(Boolean).join('');
+  const minhas = etiquetasDe(p.nome);
+  const todas = [...new Set(Object.values(etiquetas).flat())].filter((t) => !minhas.includes(t)).slice(0, 6);
+  el.innerHTML = `<div class="nums">${it || '<span>Sem números do perfil ainda</span>'}</div>
+    ${f.categoria || f.bio ? `<div class="bio">${esc([f.categoria, f.bio].filter(Boolean).join(' · '))}</div>` : ''}
+    <div class="etqs">${minhas.map((t) => `<button type="button" class="etq" data-tira="${esc(t)}">${esc(t)}<i>×</i></button>`).join('')}
+      ${todas.map((t) => `<button type="button" class="etq sug" data-poe="${esc(t)}">+ ${esc(t)}</button>`).join('')}
+      <button type="button" class="etq add" id="btn-etq">+ etiqueta</button></div>`;
+  el.classList.remove('oculto');
+  const salvar = (lista) => { etiquetas[p.nome.toLowerCase()] = lista; gravar('etiquetas', etiquetas); f.etiquetas = lista; A.toque(); pintarFicha(); };
+  $$('[data-tira]', el).forEach((b) => (b.onclick = () => salvar(minhas.filter((t) => t !== b.dataset.tira))));
+  $$('[data-poe]', el).forEach((b) => (b.onclick = () => salvar([...minhas, b.dataset.poe])));
+  $('#btn-etq', el).onclick = () => {
+    const b = $('#btn-etq', el);
+    b.outerHTML = '<input class="etq-in" id="in-etq" placeholder="ex.: comunicação" enterkeyhint="done">';
+    const inp = $('#in-etq', el);
+    inp.focus();
+    const ok = () => { const t = inp.value.trim().toLowerCase(); if (t && !minhas.includes(t)) salvar([...minhas, t]); else pintarFicha(); };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+    inp.addEventListener('blur', ok);
+  };
+}
 const IC_CARR = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="13" height="13" rx="2.5"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg>';
 function pintarVideos(limitado, fim) {
   const p = E.perfil;
@@ -493,7 +598,10 @@ function pintarVideos(limitado, fim) {
   }
   $('#aviso-videos').innerHTML = aviso;
   const bm = $('#btn-mais'); if (bm) bm.onclick = () => { depoisDoLogin = () => buscar(p.nome); A.entrar(); };
-  $('#filtros').classList.toggle('oculto', !nc || !nv);
+  E.ficha = fichaPerfil(p, E.videos);
+  pintarFicha();
+  $('#filtros').classList.toggle('oculto', (!nc || !nv) && !E.ficha.foraDaCurva);
+  $('#filtros [data-f="curva"]').classList.toggle('oculto', !E.ficha.foraDaCurva);
   $$('#filtros button').forEach((b) => b.classList.toggle('sel', b.dataset.f === filtro));
   const lista = visiveis();
   $('#grade').innerHTML = lista.map((v, i) => `
@@ -501,6 +609,7 @@ function pintarVideos(limitado, fim) {
       ${jaFeito(v.codigo) ? `<span class="feito">✓ já ${ehCarr(v) ? 'lido' : 'transcrito'}</span>` : ''}
       ${v.thumb ? `<img loading="lazy" src="${cdn(v.thumb)}" alt="">` : ''}
       <span class="marca-sel"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+      ${v.desemp && v.desemp.x >= 1.5 ? `<span class="curva ${v.desemp.x >= 2 ? 'alta' : ''}">${v.desemp.x >= 2 ? '🔥 ' : ''}${fmtX(v.desemp.x)}</span>` : ''}
       ${ehCarr(v)
     ? `<span class="dur carr">${IC_CARR}${v.nPaginas ? v.nPaginas + ' pág.' : 'Carrossel'}</span>`
     : `<span class="dur">${fmtDur(v.duracao)}</span>${v.views ? `<span class="vis"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>${fmtNum(v.views)}</span>` : ''}`}
@@ -580,7 +689,7 @@ function obterWorker() {
     } else if (m.tipo === 'pronto') { modeloPronto = true; device = m.device; }
     else if (m.tipo === 'texto' || m.tipo === 'erro') {
       const p = pendentes.get(m.id);
-      if (p) { pendentes.delete(m.id); m.tipo === 'texto' ? p.ok(m.texto) : p.falha(new Error(m.msg)); }
+      if (p) { pendentes.delete(m.id); m.tipo === 'texto' ? p.ok({ texto: m.texto, trechos: m.trechos || [] }) : p.falha(new Error(m.msg)); }
       else if (m.tipo === 'erro' && m.id == null) { console.error(m.msg); }
     }
   };
@@ -625,36 +734,38 @@ class ErroChave extends Error {}
 async function transcreverGroq(audio) {
   // áudios longos vão em pedaços de 5 min (limite de tamanho do Groq)
   const PEDACO = 16000 * 300;
-  if (audio.length <= PEDACO) return transcreverGroqUm(audio);
+  if (audio.length <= PEDACO) return transcreverGroqUm(audio, 0);
   const partes = [];
   for (let i = 0; i < audio.length; i += PEDACO) {
     if (audio.length > PEDACO * 2) $('#pp-sub').textContent = `Modo turbo ⚡ · parte ${Math.floor(i / PEDACO) + 1} de ${Math.ceil(audio.length / PEDACO)}`;
-    partes.push(await transcreverGroqUm(audio.subarray(i, i + PEDACO)));
+    partes.push(await transcreverGroqUm(audio.subarray(i, i + PEDACO), i / 16000));
   }
-  return partes.join(' ').replace(/\s+/g, ' ').trim();
+  return { texto: partes.map((x) => x.texto).join(' ').replace(/\s+/g, ' ').trim(), trechos: partes.flatMap((x) => x.trechos) };
 }
-async function transcreverGroqUm(audio) {
+async function transcreverGroqUm(audio, desloc) {
   const id = ++groqSeq;
   const { status, corpo } = await new Promise((ok) => { groqPend.set(id, ok); A.groq(id, wavBase64(audio), pref.chave, pref.idioma); });
   let j = null; try { j = JSON.parse(corpo); } catch (e) {}
   if (status === 401 || status === 403) throw new ErroChave('chave do Groq recusada');
   if (status !== 200 || !j) throw new Error((j && j.error && j.error.message) || ('Groq ' + status));
-  return String(j.text || '').replace(/\s+/g, ' ').trim();
+  const r1 = (x) => Math.round(x * 10) / 10;
+  const trechos = (j.segments || []).map((g) => ({ ini: r1((g.start || 0) + (desloc || 0)), fim: r1((g.end || 0) + (desloc || 0)), texto: String(g.text || '').replace(/\s+/g, ' ').trim() })).filter((g) => g.texto);
+  return { texto: String(j.text || '').replace(/\s+/g, ' ').trim(), trechos };
 }
 let avisouTurbo = false;
 async function transcreverMelhor(audio) {
   if (turboLigado()) {
-    try { return { texto: await transcreverGroq(audio), turbo: true }; }
+    try { return { ...(await transcreverGroq(audio)), turbo: true }; }
     catch (e) {
       if (e instanceof ErroChave) { pref.turbo = false; salvarPref(); aviso('A chave do Groq foi recusada. Voltei para o modo do celular.'); }
       else if (!avisouTurbo) { avisouTurbo = true; aviso('Turbo indisponível agora (' + (e.message || 'erro').slice(0, 40) + '). Usando o celular.'); }
     }
   }
   for (let tent = 0; ; tent++) {
-    try { return { texto: await transcreverAudio(audio), turbo: false }; }
+    try { return { ...(await transcreverAudio(audio)), turbo: false }; }
     catch (e) {
       if (turboLigado()) {
-        try { return { texto: await transcreverGroq(audio), turbo: true }; } catch (e2) {}
+        try { return { ...(await transcreverGroq(audio)), turbo: true }; } catch (e2) {}
       }
       if (!(e instanceof ErroTravou) || tent >= 2) throw e;
       $('#pp-sub').textContent = 'O download do modelo parou. Tentando de novo…';
@@ -787,9 +898,10 @@ const IDB = (() => {
   };
 })();
 const MAX_MIDIA = 120; // posts com imagens guardadas (os mais antigos saem)
-async function guardarMidia(codigo, arquivos) {
-  if (!arquivos.length) return;
-  await IDB.guardar({ codigo, em: Date.now(), arquivos });
+async function guardarMidia(codigo, arquivos, trechos) {
+  if (!arquivos.length && !(trechos && trechos.length)) return;
+  if (!trechos) { const velho = await IDB.pegar(codigo); if (velho && velho.trechos) trechos = velho.trechos; }
+  await IDB.guardar({ codigo, em: Date.now(), arquivos, trechos: trechos || null });
   const idx = ler('midiaIdx', {});
   idx[codigo] = Date.now();
   const ks = Object.keys(idx);
@@ -863,26 +975,59 @@ function quadroJpeg(vid) {
   c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height);
   return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.84));
 }
-async function printsDoVideo(blob, n, duracao) {
+// lê o vídeo inteiro em miniatura para achar os cortes (trocas de cena) e tira os prints
+async function quadrosDoVideo(blob, modo, duracao) {
   const url = URL.createObjectURL(blob);
   const vid = document.createElement('video');
   vid.muted = true; vid.playsInline = true; vid.preload = 'auto';
+  const ir = async (t) => {
+    vid.currentTime = t;
+    await esperarEvento(vid, 'seeked', 10000);
+  };
   try {
     vid.src = url;
     await esperarEvento(vid, 'loadeddata', 20000);
     const d = isFinite(vid.duration) && vid.duration > 0 ? vid.duration : (duracao || 0);
-    if (!d) return [];
-    // espalhados pelo vídeo, sem pegar o primeiro e o último quadro
-    const marcas = n === 1 ? [0.5] : Array.from({ length: n }, (_, i) => 0.12 + (0.76 * i) / (n - 1));
-    const out = [];
-    for (const f of marcas) {
-      vid.currentTime = Math.max(0.05, Math.min(d - 0.15, d * f));
-      try { await esperarEvento(vid, 'seeked', 10000); } catch (e) { continue; }
+    if (!d) return { prints: [], cortes: null, d: 0 };
+    // 1) cortes: compara miniaturas de 32x32 ao longo do vídeo
+    const W = 32, H = 32;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
+    const passo = Math.max(0.4, d / 150);
+    const difs = [];
+    let ant = null;
+    for (let t = 0.05; t < d - 0.1; t += passo) {
+      if (E.cancelar) break;
+      try { await ir(t); } catch (e) { continue; }
+      cx.drawImage(vid, 0, 0, W, H);
+      const px = cx.getImageData(0, 0, W, H).data;
+      const luz = new Uint8Array(W * H);
+      for (let k = 0; k < W * H; k++) luz[k] = (px[k * 4] * 3 + px[k * 4 + 1] * 6 + px[k * 4 + 2]) / 10;
+      if (ant) { let soma = 0; for (let k = 0; k < luz.length; k++) soma += Math.abs(luz[k] - ant[k]); difs.push({ t, v: soma / luz.length }); }
+      ant = luz;
+    }
+    const med = mediana(difs.map((x) => x.v)) || 0;
+    const limiar = Math.max(22, med * 3.5);
+    const cortes = [];
+    difs.forEach((x) => { if (x.v >= limiar && (!cortes.length || x.t - cortes[cortes.length - 1] > passo * 1.5)) cortes.push(Math.round(x.t * 10) / 10); });
+    // 2) prints: a cada corte (até 8) ou em posições fixas
+    let marcas;
+    if (modo === -1) {
+      const cenas = [0.3, ...cortes.map((t) => Math.min(d - 0.15, t + 0.3))];
+      marcas = cenas.length <= 8 ? cenas : Array.from({ length: 8 }, (_, i) => cenas[Math.round((i * (cenas.length - 1)) / 7)]);
+    } else {
+      const n = modo;
+      marcas = n === 1 ? [d * 0.5] : Array.from({ length: n }, (_, i) => d * (0.12 + (0.76 * i) / (n - 1)));
+    }
+    const prints = [];
+    for (const t0 of marcas) {
+      const t = Math.max(0.05, Math.min(d - 0.15, t0));
+      try { await ir(t); } catch (e) { continue; }
       await dormir(80);
       const b = await quadroJpeg(vid);
-      if (b && b.size > 2000) out.push(b);
+      if (b && b.size > 2000) prints.push({ blob: b, t: Math.round(t * 10) / 10 });
     }
-    return out;
+    return { prints, cortes, d };
   } finally {
     vid.removeAttribute('src');
     try { vid.load(); } catch (e) {}
@@ -901,14 +1046,18 @@ async function midiaDoVideo(v, blob) {
     arquivos.push({ nome: 'capa.' + extDe(capa), blob: capa });
     if (!v.capaTexto) v.capaTexto = await lerTexto(capa);
   }
-  if (blob && pref.prints > 0) {
+  if (blob && pref.prints) {
     try {
-      const qs = await printsDoVideo(blob, pref.prints, v.duracao);
-      qs.forEach((b, k) => arquivos.push({ nome: `print-${k + 1}.jpg`, blob: b }));
+      const q = await quadrosDoVideo(blob, pref.prints, v.duracao);
+      v.prints = q.prints.map((p, k) => ({ nome: `print-${k + 1}.jpg`, t: p.t }));
+      q.prints.forEach((p, k) => arquivos.push({ nome: `print-${k + 1}.jpg`, blob: p.blob }));
+      if (q.cortes && q.d) { v.cortes = q.cortes; v.cortesMin = Math.round((q.cortes.length / (q.d / 60)) * 10) / 10; }
+      // sem headline na capa? tenta ler o texto escrito no primeiro print
+      if (!v.capaTexto && q.prints[0]) v.capaTexto = await lerTexto(q.prints[0].blob);
     } catch (e) {}
   }
   v.imgs = arquivos.map((a) => a.nome);
-  try { await guardarMidia(v.codigo, arquivos); } catch (e) { v.imgs = []; }
+  try { await guardarMidia(v.codigo, arquivos, v.trechos); } catch (e) { v.imgs = []; }
 }
 
 async function processarCarrossel(v, passo) {
@@ -984,6 +1133,7 @@ async function imagensDaSessao(s) {
     const v = s.itens[i];
     if (v.estado !== 'pronto' || v.arquivo) continue;
     const reg = await IDB.pegar(v.codigo);
+    if (reg && reg.trechos && !v.trechos) v.trechos = reg.trechos;
     if (!reg || !reg.arquivos || !reg.arquivos.length) continue;
     mapa[v.codigo] = {};
     for (const a of reg.arquivos) {
@@ -1005,11 +1155,13 @@ async function exportarPacote() {
     const { imagens, mapa } = await imagensDaSessao(s);
     const md = gerarMd(s, { imagens: mapa });
     const mdBlob = new Blob([md], { type: 'text/markdown' });
+    const jsonBlob = new Blob([gerarJson(s, mapa)], { type: 'application/json' });
     if (A.salvarEm) {
       A.salvarEm(base, base + '.md', 'text/markdown', await blobB64(mdBlob));
+      A.salvarEm(base, base + '.json', 'application/json', await blobB64(jsonBlob));
       for (const im of imagens) A.salvarEm(base + '/imagens', im.nome, im.blob.type || 'image/jpeg', await blobB64(im.blob));
     }
-    const zip = await montarZip([{ nome: base + '.md', blob: mdBlob }, ...imagens.map((im) => ({ nome: 'imagens/' + im.nome, blob: im.blob }))]);
+    const zip = await montarZip([{ nome: base + '.md', blob: mdBlob }, { nome: base + '.json', blob: jsonBlob }, ...imagens.map((im) => ({ nome: 'imagens/' + im.nome, blob: im.blob }))]);
     if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = base + '.zip'; a.click(); }
     aviso(`${imagens.length} imagens · salvo em Downloads › Transcritor › ${base}`);
@@ -1032,7 +1184,7 @@ $('#btn-motor').addEventListener('click', levarAoMotor);
 $('#btn-transcrever').addEventListener('click', () => {
   const itens = visiveis().filter((v) => E.sel.has(v.codigo)).map((v) => ({ ...v, paginas: v.paginas ? v.paginas.map((p) => ({ ...p })) : null, estado: 'fila', transcricao: '' }));
   if (!itens.length) return;
-  E.sessao = { id: Date.now(), perfil: E.perfil, itens, inicio: Date.now(), fim: null, doHistorico: false };
+  E.sessao = { id: Date.now(), perfil: E.perfil, ficha: E.ficha || null, itens, inicio: Date.now(), fim: null, doHistorico: false };
   pintarResultado();
   ir('resultado');
   rodar();
@@ -1078,7 +1230,9 @@ function pintarResultado() {
         <svg class="seta" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
       </button>
       <div class="res-corpo">
+        ${v.arquivo ? '' : `<div class="metricas">${[metricasTxt(v) ? `<span>${esc(metricasTxt(v))}</span>` : '', v.desemp ? `<span class="${v.desemp.x >= 2 ? 'alta' : ''}">${esc(desempTxt(v.desemp))}</span>` : '', v.audio ? `<span>♪ ${esc(v.audio)}</span>` : ''].filter(Boolean).join('')}</div>`}
         <div class="miniaturas oculto" data-imgs></div>
+        ${v.arquivo ? '' : '<div class="bloco oculto" data-gancho><div class="bloco-cab"><span>Gancho</span><button type="button" data-copiar="g">Copiar</button></div><p data-gt></p></div>'}
         <div class="bloco"><div class="bloco-cab"><span>${c ? 'Texto das páginas' : 'Transcrição do áudio'}</span><button type="button" data-copiar="t">Copiar</button></div><p data-t></p></div>
         ${v.arquivo ? '' : `<div class="bloco"><div class="bloco-cab"><span>Legenda do post</span><button type="button" data-copiar="d">Copiar</button></div><p class="${v.descricao ? '' : 'vazio'}">${esc(v.descricao || 'Sem legenda')}</p></div>`}
         ${c || v.arquivo ? '' : '<div class="bloco oculto" data-capa><div class="bloco-cab"><span>Texto da capa</span><button type="button" data-copiar="c">Copiar</button></div><p data-ct></p></div>'}
@@ -1096,6 +1250,7 @@ function pintarResultado() {
       if (t) { A.copiar(t); aviso(ehCarr(v) ? 'Texto das páginas copiado' : 'Transcrição copiada'); }
     };
     const bd = $('[data-copiar="d"]', el); if (bd) bd.onclick = () => { A.copiar(v.descricao || ''); aviso('Legenda copiada'); };
+    const bg = $('[data-copiar="g"]', el); if (bg) bg.onclick = () => { A.copiar($('[data-gt]', el).textContent); aviso('Gancho copiado'); };
     const bc = $('[data-copiar="c"]', el); if (bc) bc.onclick = () => { if (v.capaTexto) { A.copiar(v.capaTexto); aviso('Texto da capa copiado'); } };
     const ba = $('[data-abrir]', el); if (ba) ba.onclick = () => A.abrirLink(linkPost(v));
     const bs = $('[data-audio]', el); if (bs) bs.onclick = () => { aviso('Extraindo o áudio…'); A.salvarAudio(v.arquivo.uri, v.arquivo.nome); };
@@ -1142,6 +1297,14 @@ function pintarItem(i) {
     ? (c ? (pref.lerTexto ? 'Não achei texto nas páginas' : 'Leitura de texto desligada em Ajustes') : 'Sem fala no vídeo (provavelmente só música)')
     : 'Aguardando…');
   t.className = texto ? '' : 'vazio';
+  const bgc = $('[data-gancho]', el);
+  if (bgc) {
+    const head = headlineDe(v), fala = v.estado === 'pronto' ? falaInicial(v) : '';
+    const linhas = [head ? `Headline: ${head}` : '', fala ? `Fala inicial: ${fala}` : ''].filter(Boolean);
+    bgc.classList.toggle('oculto', !linhas.length);
+    $('[data-gt]', el).textContent = linhas.join('\n');
+  }
+  if (!c && v.trechos && v.trechos.length && v.trechos[0].ini != null) t.textContent = transcricaoComTempo(v);
   const bc = $('[data-capa]', el);
   if (bc) { bc.classList.toggle('oculto', !v.capaTexto); $('[data-ct]', el).textContent = v.capaTexto || ''; }
   if (v.estado === 'pronto' && v.imgs && v.imgs.length) encherMiniaturas(i);
@@ -1243,6 +1406,7 @@ async function rodar() {
           v.estado = 'ouvindo'; pintarItem(i);
           const tr = await transcreverMelhor(res.a.audio);
           v.transcricao = tr.texto;
+          v.trechos = (tr.trechos || []).length > 1 || (tr.trechos || []).some((x) => x.ini != null) ? tr.trechos : null;
           if (tr.turbo) $('#pp-sub').textContent = 'Modo turbo ⚡';
           if (!$('#pp-sub').textContent.startsWith('Baixando')) $('#pp-sub').textContent = device === 'webgpu' ? 'Usando a GPU do celular' : '';
           else $('#pp-sub').textContent = '';
@@ -1298,26 +1462,68 @@ function restaurarSessao() {
   if (pend) { s.fim = null; aviso('Continuando de onde parou…'); rodar(); }
 }
 
-// ---------- markdown ----------
+// ---------- markdown e dados ----------
+const fmtT = (t) => { const x = Math.max(0, Math.floor(t || 0)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+const umaLinha = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+const hashtagsDe = (t) => [...new Set((String(t || '').match(/#[\p{L}\p{N}_]+/gu) || []))];
+const mencoesDe = (t) => [...new Set((String(t || '').match(/@[\w.]+/g) || []).map((x) => x.replace(/\.$/, '')))];
+// primeiros ~3 segundos da fala (ou as primeiras palavras, se não houver tempo)
+function falaInicial(v) {
+  if (ehCarr(v) || !v.transcricao) return '';
+  if (v.trechos && v.trechos.length && v.trechos[0].ini != null) {
+    const t = v.trechos.filter((x) => (x.ini ?? 0) < 3.5).map((x) => x.texto).join(' ');
+    if (t) return umaLinha(t);
+  }
+  const p = v.transcricao.split(/\s+/);
+  return p.slice(0, 14).join(' ') + (p.length > 14 ? '…' : '');
+}
+const headlineDe = (v) => umaLinha(ehCarr(v) ? (v.paginas && v.paginas[0] && v.paginas[0].texto) : v.capaTexto);
+function metricasTxt(v) {
+  return [v.views ? `${v.views.toLocaleString('pt-BR')} views` : '', v.curtidas != null ? `${v.curtidas.toLocaleString('pt-BR')} curtidas` : '',
+    v.comentarios != null ? `${v.comentarios.toLocaleString('pt-BR')} comentários` : '', v.compartilhamentos ? `${v.compartilhamentos.toLocaleString('pt-BR')} compartilhamentos` : ''].filter(Boolean).join(' · ');
+}
+const desempTxt = (d) => (d ? `${fmtX(d.x)} a mediana de ${d.base} do perfil${d.x >= 2 ? ' — 🔥 fora da curva' : d.x < 0.6 ? ' — abaixo da média' : ''}` : '');
+function transcricaoComTempo(v) {
+  if (v.trechos && v.trechos.length && v.trechos[0].ini != null) return v.trechos.map((x) => `[${fmtT(x.ini)}] ${x.texto}`).join('\n');
+  return v.transcricao || '_(sem fala detectada)_';
+}
+
 // imgs: { 'capa.jpg': 'imagens/01-capa.jpg', ... } (só quando o .md vai junto com as imagens)
 function blocoMd(v, i, imgs, perfil) {
   const c = ehCarr(v);
   const img = (nome, alt) => (imgs && imgs[nome] ? `![${alt}](${imgs[nome]})` : '');
-  const info = [v.data ? 'Publicado: ' + new Date(v.data * 1000).toLocaleDateString('pt-BR') : '', !c && v.duracao ? 'Duração: ' + fmtDur(v.duracao) : '', v.views ? 'Visualizações: ' + v.views.toLocaleString('pt-BR') : ''].filter(Boolean).join(' · ');
+  const info = [v.data ? 'Publicado: ' + new Date(v.data * 1000).toLocaleDateString('pt-BR') : '', !c && v.duracao ? 'Duração: ' + fmtDur(v.duracao) : ''].filter(Boolean).join(' · ');
   const l = [`## ${i + 1}. ${tituloDe(v, i)}`];
   if (v.arquivo) {
-    l.push(`Arquivo do celular: ${nomeArq(v)}  `, info, '', '### Transcrição do áudio', v.transcricao || '_(sem fala detectada)_', '', '---', '');
+    l.push(`Arquivo do celular: ${nomeArq(v)}  `, info, '', '### Transcrição do áudio', transcricaoComTempo(v), '', '---', '');
     return l;
   }
   const nPag = v.nPaginas || (v.paginas && v.paginas.length) || 0;
   l.push(`Tipo: ${c ? `Carrossel${nPag ? ` · ${nPag} páginas` : ''}` : 'Vídeo'}  `);
   if (perfil) l.push(`Perfil: @${perfil}  `);
   l.push(`Link: ${linkPost(v)}  `);
-  if (info) l.push(info);
+  if (info) l.push(info + '  ');
+  const met = metricasTxt(v);
+  if (met) l.push(`Métricas: ${met}  `);
+  if (v.desemp) l.push(`Desempenho: ${desempTxt(v.desemp)}  `);
+  const cortesN = v.cortes ? v.cortes.length : v.cortesN;
+  if (!c && cortesN != null) l.push(`Edição: ${cortesN} cortes${v.cortesMin != null ? ` (${String(v.cortesMin).replace('.', ',')} por minuto)` : ''}  `);
+  if (v.audio) l.push(`Áudio: ${v.audio}  `);
+  if (v.coautores) l.push(`Coautores: ${v.coautores}  `);
+  const tags = hashtagsDe(v.descricao), mens = mencoesDe(v.descricao);
+  if (tags.length) l.push(`Hashtags: ${tags.join(' ')}  `);
+  if (mens.length) l.push(`Menções: ${mens.join(' ')}  `);
   l.push('');
   const nomes = Object.keys(imgs || {});
   const capa = nomes.find((n) => /^capa\./.test(n));
   if (capa) l.push(img(capa, 'Capa'), '');
+  const head = headlineDe(v), fala = v.falaInicio || falaInicial(v);
+  if (head || fala) {
+    l.push('### Gancho');
+    if (head) l.push(`- Headline${c ? ' (página 1)' : ' da capa'}: ${head}`);
+    if (fala) l.push(`- Fala inicial (0:00–0:03): ${fala}`);
+    l.push('');
+  }
   if (c) {
     l.push('### Descrição do post', v.descricao || '_(sem legenda)_', '', '### Texto das páginas');
     (v.paginas || []).forEach((p, k) => {
@@ -1328,13 +1534,34 @@ function blocoMd(v, i, imgs, perfil) {
     });
     if (!(v.paginas || []).length) l.push('_(páginas não encontradas)_', '');
   } else {
-    l.push('### Transcrição do áudio', v.transcricao || '_(sem fala detectada)_', '',
+    l.push('### Transcrição do áudio', transcricaoComTempo(v), '',
       '### Descrição do post', v.descricao || '_(sem legenda)_', '');
     if (v.capaTexto) l.push('### Texto da capa', v.capaTexto, '');
-    const prints = nomes.filter((n) => /^print-/.test(n)).sort();
-    if (prints.length) l.push('### Prints do vídeo', prints.map((n, k) => img(n, `Print ${k + 1}`)).join(' '), '');
+    const prints = nomes.filter((n) => /^print-/.test(n)).sort((a, b) => parseInt(a.slice(6), 10) - parseInt(b.slice(6), 10));
+    if (prints.length) {
+      const tempo = (n) => { const p = (v.prints || []).find((x) => x.nome === n); return p ? ` · ${fmtT(p.t)}` : ''; };
+      l.push('### Prints do vídeo', prints.map((n, k) => img(n, `Print ${k + 1}${tempo(n)}`)).join(' '), '');
+    }
   }
   l.push('---', '');
+  return l;
+}
+function fichaMd(f, etqs) {
+  if (!f) return [];
+  const n = (x) => (x == null ? '' : x.toLocaleString('pt-BR'));
+  const l = ['## Ficha do perfil'];
+  const linha = [f.seguidores != null ? `Seguidores: ${n(f.seguidores)}` : '', f.seguindo != null ? `Seguindo: ${n(f.seguindo)}` : '', f.totalPosts != null ? `Posts no perfil: ${n(f.totalPosts)}` : ''].filter(Boolean).join(' · ');
+  if (linha) l.push(linha + '  ');
+  if (f.categoria) l.push(`Categoria: ${f.categoria}  `);
+  if (f.bio) l.push(`Bio: ${umaLinha(f.bio)}  `);
+  if (f.site) l.push(`Site: ${f.site}  `);
+  l.push(`Analisados: ${f.analisados} posts (${f.videos} vídeo${f.videos === 1 ? '' : 's'} · ${f.carrosseis} carrosse${f.carrosseis === 1 ? 'l' : 'is'})${f.postsPorSemana != null ? ` · ${String(f.postsPorSemana).replace('.', ',')} posts por semana` : ''}  `);
+  const med = [f.medianaViews ? `${n(f.medianaViews)} views por vídeo` : '', f.medianaCurtidasVideo ? `${n(f.medianaCurtidasVideo)} curtidas por vídeo` : '', f.medianaCurtidasCarrossel ? `${n(f.medianaCurtidasCarrossel)} curtidas por carrossel` : ''].filter(Boolean).join(' · ');
+  if (med) l.push(`Mediana: ${med}  `);
+  if (f.engajamento != null) l.push(`Engajamento mediano: ${String(f.engajamento).replace('.', ',')}% (curtidas + comentários ÷ seguidores)  `);
+  if (f.foraDaCurva) l.push(`Fora da curva (2× a mediana ou mais): ${f.foraDaCurva} post${f.foraDaCurva === 1 ? '' : 's'}  `);
+  if (etqs && etqs.length) l.push(`Etiquetas: ${etqs.join(', ')}  `);
+  l.push('', '---', '');
   return l;
 }
 function gerarMd(s, opts) {
@@ -1349,11 +1576,45 @@ function gerarMd(s, opts) {
     `Coletado em ${agora.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${[`${nv} vídeo${nv === 1 ? '' : 's'}`, nc ? `${nc} carrosse${nc === 1 ? 'l' : 'is'}` : ''].filter(Boolean).join(' · ')}`,
     '', '---', '',
   ];
+  if (!p.arquivo) linhas.push(...fichaMd(s.ficha, etiquetasDe(p.nome)));
   s.itens.forEach((v, i) => {
     if (v.estado !== 'pronto') return;
     linhas.push(...blocoMd(v, i, o.imagens ? o.imagens[v.codigo] : null, null));
   });
   return linhas.join('\n');
+}
+// ficha em campos fixos para o chat montar o banco de dados (as imagens ficam na pasta imagens/)
+function gerarJson(s, mapa) {
+  const p = s.perfil;
+  const posts = s.itens.map((v, i) => ({ v, i })).filter(({ v }) => v.estado === 'pronto' && !v.arquivo).map(({ v, i }) => {
+    const im = (mapa && mapa[v.codigo]) || {};
+    const nomes = Object.keys(im);
+    const capa = nomes.find((n) => /^capa\./.test(n));
+    return {
+      ordem: i + 1, codigo: v.codigo, tipo: ehCarr(v) ? 'carrossel' : 'video', link: linkPost(v), titulo: tituloDe(v, i),
+      publicado: v.data ? new Date(v.data * 1000).toISOString() : null, duracao_s: ehCarr(v) ? null : (v.duracao || null),
+      paginas: ehCarr(v) ? (v.nPaginas || (v.paginas || []).length || null) : null,
+      metricas: { views: v.views ?? null, curtidas: v.curtidas ?? null, comentarios: v.comentarios ?? null, compartilhamentos: v.compartilhamentos ?? null },
+      desempenho: v.desemp ? { vezes_a_mediana: v.desemp.x, base: v.desemp.base, fora_da_curva: v.desemp.x >= 2 } : null,
+      gancho: { headline: headlineDe(v) || null, fala_inicial: falaInicial(v) || null },
+      legenda: v.descricao || '', hashtags: hashtagsDe(v.descricao), mencoes: mencoesDe(v.descricao),
+      audio: v.audio || null, coautores: v.coautores || null, local: v.local || null,
+      transcricao: ehCarr(v) ? null : (v.transcricao || ''),
+      falas: !ehCarr(v) && v.trechos ? v.trechos : null,
+      texto_capa: v.capaTexto || null,
+      edicao: ehCarr(v) || !v.cortes ? null : { cortes: v.cortes.length, por_minuto: v.cortesMin ?? null, tempos_s: v.cortes },
+      imagens: {
+        capa: capa ? im[capa] : null,
+        prints: nomes.filter((n) => /^print-/.test(n)).map((n) => ({ arquivo: im[n], tempo_s: ((v.prints || []).find((x) => x.nome === n) || {}).t ?? null })),
+      },
+      paginas_texto: ehCarr(v) ? (v.paginas || []).map((pg, k) => ({ pagina: k + 1, texto: pg.texto || '', imagem: im[nomes.find((n) => n.startsWith(`pag-${pad2(k + 1)}.`))] || null })) : null,
+    };
+  });
+  return JSON.stringify({
+    perfil: { usuario: p.nome, nome: p.titulo || p.nome, link: `https://www.instagram.com/${p.nome}/`, etiquetas: etiquetasDe(p.nome), ...(s.ficha || {}) },
+    coletado_em: new Date(s.fim || Date.now()).toISOString(),
+    posts,
+  }, null, 2);
 }
 function nomeArquivo(s) {
   const d = new Date(s.fim || Date.now()), z = (n) => String(n).padStart(2, '0');
@@ -1380,9 +1641,11 @@ function guardarHistorico(s) {
   const h = ler('historico', []).filter((x) => x.id !== s.id);
   const p = s.perfil;
   h.unshift({ id: s.id, inicio: s.inicio, fim: s.fim, perfil: { nome: p.nome, titulo: p.titulo, arquivo: !!p.arquivo },
-    itens: s.itens.map(({ codigo, descricao, data, duracao, views, estado, transcricao, arquivo, tipo, capaTexto, nPaginas, paginas, imgs }) => ({
+    ficha: s.ficha || undefined,
+    itens: s.itens.map(({ codigo, descricao, data, duracao, views, estado, transcricao, arquivo, tipo, capaTexto, nPaginas, paginas, imgs, curtidas, comentarios, compartilhamentos, audio, coautores, local, desemp, prints, cortes, cortesMin }) => ({
       codigo, descricao, data, duracao, views, estado, transcricao, arquivo: arquivo ? { uri: arquivo.uri || '', nome: arquivo.nome, tamanho: arquivo.tamanho } : undefined,
       tipo, capaTexto, nPaginas, paginas: paginas ? paginas.map((x) => ({ texto: x.texto || '' })) : undefined, imgs,
+      curtidas, comentarios, compartilhamentos, audio, coautores, local, desemp, prints, cortes, cortesMin,
     })) });
   gravar('historico', h.slice(0, 25));
   pintarRecentes();

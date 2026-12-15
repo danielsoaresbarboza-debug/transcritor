@@ -46,7 +46,32 @@
       paginas: paginas,
       ehVideo: !carrossel && (o.media_type === 2 || !!vv || o.is_video === true || o.product_type === 'clips'),
       dono: (o.user && o.user.username) || (o.owner && o.owner.username) || null,
+      curtidas: num(o.like_count, o.edge_liked_by && o.edge_liked_by.count, o.edge_media_preview_like && o.edge_media_preview_like.count),
+      comentarios: num(o.comment_count, o.edge_media_to_comment && o.edge_media_to_comment.count, o.edge_media_preview_comment && o.edge_media_preview_comment.count),
+      compartilhamentos: num(o.reshare_count, o.share_count),
+      audio: audioDe(o),
+      coautores: (o.coauthor_producers || []).map(function (u) { return u && u.username; }).filter(Boolean).join(', ') || null,
+      local: (o.location && o.location.name) || null,
+      formato: o.product_type || o.__typename || null,
+      fixado: !!(o.timeline_pinned_user_ids && o.timeline_pinned_user_ids.length) || !!o.is_pinned || null,
     };
+  }
+  function num() {
+    for (var i = 0; i < arguments.length; i++) {
+      var v = arguments[i];
+      if (typeof v === 'number' && v >= 0) return v;
+    }
+    return null;
+  }
+  function audioDe(o) {
+    var cm = o.clips_metadata || o.clips_music_attribution_info;
+    if (!cm) return null;
+    if (cm.song_name) return cm.song_name + (cm.artist_name ? ' · ' + cm.artist_name : '');
+    var mi = cm.music_info && cm.music_info.music_asset_info;
+    if (mi && mi.title) return mi.title + (mi.display_artist ? ' · ' + mi.display_artist : '');
+    var os = cm.original_sound_info;
+    if (os) return (os.original_audio_title || 'Áudio original') + (os.ig_artist && os.ig_artist.username ? ' · @' + os.ig_artist.username : '');
+    return null;
   }
 
   function varre(o, out, d, filho) {
@@ -66,6 +91,13 @@
         full_name: o.full_name || '',
         foto: o.profile_pic_url_hd || (o.hd_profile_pic_url_info && o.hd_profile_pic_url_info.url) || o.profile_pic_url,
         privado: !!o.is_private,
+        seguidores: num(o.follower_count, o.edge_followed_by && o.edge_followed_by.count),
+        seguindo: num(o.following_count, o.edge_follow && o.edge_follow.count),
+        totalPosts: num(o.media_count, o.edge_owner_to_timeline_media && o.edge_owner_to_timeline_media.count),
+        bio: o.biography || '',
+        categoria: o.category_name || o.category || '',
+        site: o.external_url || '',
+        verificado: o.is_verified === true ? true : null,
       });
     }
     for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k))

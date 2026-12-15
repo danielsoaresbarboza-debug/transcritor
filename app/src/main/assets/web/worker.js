@@ -80,11 +80,22 @@ onmessage = async (ev) => {
       await carregar(m.qualidade, m.gpu);
     } else if (m.tipo === 'transcrever') {
       await carregar(m.qualidade, m.gpu);
-      const opcoes = { task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 };
+      const opcoes = { task: 'transcribe', chunk_length_s: 30, stride_length_s: 5, return_timestamps: true };
       if (IDIOMAS[m.idioma]) opcoes.language = IDIOMAS[m.idioma];
-      const saida = await pipe(m.audio, opcoes);
-      const texto = (Array.isArray(saida) ? saida.map((s) => s.text).join(' ') : saida.text) || '';
-      postMessage({ tipo: 'texto', id: m.id, texto: texto.replace(/\s+/g, ' ').trim() });
+      let saida;
+      try { saida = await pipe(m.audio, opcoes); }
+      catch (e) { delete opcoes.return_timestamps; saida = await pipe(m.audio, opcoes); }
+      const lista = Array.isArray(saida) ? saida : [saida];
+      const texto = lista.map((s) => s.text).join(' ') || '';
+      // trechos com tempo (início e fim em segundos)
+      const trechos = [];
+      for (const s of lista) for (const c of s.chunks || []) {
+        const t = (c.text || '').replace(/\s+/g, ' ').trim();
+        if (!t) continue;
+        const ts = c.timestamp || [];
+        trechos.push({ ini: typeof ts[0] === 'number' ? Math.round(ts[0] * 10) / 10 : null, fim: typeof ts[1] === 'number' ? Math.round(ts[1] * 10) / 10 : null, texto: t });
+      }
+      postMessage({ tipo: 'texto', id: m.id, texto: texto.replace(/\s+/g, ' ').trim(), trechos });
     }
   } catch (e) {
     postMessage({ tipo: 'erro', id: m.id, msg: String((e && e.message) || e) });

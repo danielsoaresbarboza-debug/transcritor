@@ -118,10 +118,12 @@
   </div>
   <div class="rolagem">
     <div id="aviso-videos"></div>
+    <div class="ficha oculto" id="ficha"></div>
     <div class="segmentos filtros oculto" id="filtros">
       <button type="button" data-f="tudo">Tudo</button>
       <button type="button" data-f="video">Vídeos</button>
       <button type="button" data-f="carrossel">Carrosséis</button>
+      <button type="button" data-f="curva">🔥 Fora da curva</button>
     </div>
     <div class="grade" id="grade"></div>
     <button type="button" class="secundario carregar oculto" id="btn-carregar"><span>Carregar mais posts</span></button>
@@ -181,6 +183,7 @@
     <button type="button" data-v="0">Nenhum</button>
     <button type="button" data-v="3">3 prints</button>
     <button type="button" data-v="5">5 prints</button>
+    <button type="button" data-v="-1">A cada corte</button>
   </div>
   <label class="interruptor">
     <span><b>Ler o texto das imagens</b><small>Pega o texto escrito na capa e em cada página do carrossel. Funciona sem internet.</small></span>
@@ -192,6 +195,10 @@
   </label>
   <div id="bloco-chave" class="oculto">
     <div class="campo" style="height:52px;margin-top:10px"><input id="in-chave" type="password" autocomplete="off" spellcheck="false" placeholder="Chave (gsk_…)"><button type="button" class="colar" id="btn-colar-chave">Colar</button></div>
+    <div class="linha-chave">
+      <button type="button" class="secundario" id="btn-testar-chave"><span>Testar chave</span></button>
+      <span id="txt-teste-chave"></span>
+    </div>
     <button type="button" class="link" id="btn-criar-chave">Criar chave grátis no Groq →</button>
   </div>
   <div class="rotulo">Arquivo acumulado</div>
