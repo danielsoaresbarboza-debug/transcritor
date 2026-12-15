@@ -15,7 +15,7 @@ const cdn = (u) => (u ? '/cdn?u=' + encodeURIComponent(u) : '');
 // ---------- preferências ----------
 function ler(k, padrao) { try { const v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch (e) { return padrao; } }
 function gravar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-const pref = Object.assign({ qtd: 9, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '' }, ler('pref', {}));
+const pref = Object.assign({ qtd: 9, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
 const turboLigado = () => !!(pref.turbo && pref.chave && A.groq);
 
 const nomeArq = (v) => (v && v.arquivo ? (typeof v.arquivo === 'string' ? v.arquivo : v.arquivo.nome) : '');
@@ -26,6 +26,9 @@ function lembrar(v, perfil) {
     codigo: v.codigo, perfil, descricao: v.descricao || '', transcricao: v.transcricao || '',
     data: v.data || null, duracao: v.duracao || null, views: v.views || null, em: Date.now(),
     arquivo: nomeArq(v) || undefined,
+    tipo: v.tipo || undefined, capaTexto: v.capaTexto || undefined, nPaginas: v.nPaginas || undefined,
+    paginas: v.tipo === 'carrossel' ? (v.paginas || []).map((p) => ({ texto: p.texto || '' })) : undefined,
+    imgs: v.imgs && v.imgs.length ? v.imgs : undefined,
   };
   const chaves = Object.keys(memoria);
   if (chaves.length > 400) chaves.sort((a, b) => memoria[a].em - memoria[b].em).slice(0, chaves.length - 400).forEach((k) => delete memoria[k]);
@@ -108,6 +111,8 @@ function pintarAjustes() {
   $$('[data-grupo="qualidade"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.qualidade));
   $$('[data-grupo="idioma"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.idioma));
   $$('[data-grupo="limite"] button').forEach((b) => b.classList.toggle('sel', +b.dataset.v === pref.limite));
+  $$('[data-grupo="prints"] button').forEach((b) => b.classList.toggle('sel', +b.dataset.v === pref.prints));
+  $('#chk-texto').checked = !!pref.lerTexto;
   $('#chk-turbo').checked = !!pref.turbo;
   $('#in-chave').value = pref.chave || '';
   $('#bloco-chave').classList.toggle('oculto', !pref.turbo);
@@ -117,8 +122,9 @@ function pintarAjustes() {
 }
 $$('[data-grupo] button').forEach((b) => b.addEventListener('click', () => {
   const g = b.parentElement.dataset.grupo;
-  pref[g] = g === 'limite' ? +b.dataset.v : b.dataset.v; salvarPref(); pintarAjustes(); A.toque();
+  pref[g] = g === 'limite' || g === 'prints' ? +b.dataset.v : b.dataset.v; salvarPref(); pintarAjustes(); A.toque();
 }));
+$('#chk-texto').addEventListener('change', (e) => { pref.lerTexto = e.target.checked; salvarPref(); });
 let limparPend = false;
 $('#btn-limpar-mem').addEventListener('click', () => {
   if (!limparPend) { limparPend = true; aviso('Toque de novo para apagar a memória'); setTimeout(() => { limparPend = false; }, 4000); return; }
@@ -235,8 +241,12 @@ window.igDados = (t) => {
   let d; try { d = JSON.parse(t); } catch (e) { return; }
   for (const m of d.m || []) {
     const a = cap.midias.get(m.codigo) || {};
-    for (const k in m) if (m[k] != null && m[k] !== '' && k !== 'ehVideo') a[k] = m[k];
-    a.ehVideo = !!(a.ehVideo || m.ehVideo);
+    const pagAntes = a.paginas;
+    for (const k in m) if (m[k] != null && m[k] !== '' && k !== 'ehVideo' && k !== 'ehCarrossel' && k !== 'paginas') a[k] = m[k];
+    if (m.paginas && m.paginas.length && (!pagAntes || m.paginas.length >= pagAntes.length)) a.paginas = m.paginas;
+    a.ehCarrossel = !!(a.ehCarrossel || m.ehCarrossel);
+    a.ehVideo = !a.ehCarrossel && !!(a.ehVideo || m.ehVideo);
+    if (a.ehCarrossel) a.video = null;
     cap.midias.set(m.codigo, a);
   }
   for (const u of d.u || []) {
@@ -272,30 +282,45 @@ function erroDaPagina(e) {
   return null;
 }
 
-function capturarPerfil(nome, qtd) {
+// perfil que está aberto agora na página escondida (para "Carregar mais" continuar de onde parou)
+let capPerfil = '';
+function capturarPerfil(nome, alvo, continuar) {
   return exclusivo(async () => {
-    cap.midias.clear(); cap.estado = null;
-    A.igAbrir(`https://www.instagram.com/${nome}/`);
+    const reabrir = !continuar || capPerfil !== nome;
+    if (reabrir) {
+      cap.midias.clear(); cap.estado = null;
+      A.igAbrir(`https://www.instagram.com/${nome}/`);
+      capPerfil = nome;
+    }
     const meus = () => [...cap.midias.values()].filter((m) => !m.dono || m.dono.toLowerCase() === nome);
-    const videos = () => meus().filter((m) => m.ehVideo);
+    const itens = () => meus().filter((m) => m.ehVideo || m.ehCarrossel);
     const inicio = Date.now();
-    let ultimo = -1, parado = 0;
-    while (Date.now() - inicio < 50000) {
+    const limite = reabrir && continuar ? 90000 : 50000;
+    let ultimo = -1, parado = 0, fim = false;
+    while (Date.now() - inicio < limite) {
       await dormir(1500);
       A.igPedirEstado();
-      const n = videos().length;
+      const n = itens().length;
       if (!meus().length && Date.now() - inicio > 4000) {
         const err = erroDaPagina(cap.estado);
         if (err) throw err;
       }
-      if (n >= qtd + 3) break;
+      if (n >= alvo) break;
       if (meus().length) {
-        if (n === ultimo) { if (++parado >= 6) break; } else parado = 0;
+        if (n === ultimo) {
+          parado++;
+          if (parado === 3 || parado === 6) {
+            // o Instagram às vezes só carrega mais se a página subir e descer de novo
+            if (A.igRolarVolta) { A.igRolarVolta(); continue; }
+          }
+          if (parado >= 9) { fim = true; break; }
+        } else parado = 0;
       } else if (Date.now() - inicio > 25000) break;
       ultimo = n;
       A.igRolar();
     }
     if (!meus().length) {
+      capPerfil = '';
       const e = cap.estado || {};
       const err = new ErroCaptura('A página do perfil abriu, mas nenhum post apareceu.');
       err.detalhe = `Página: ${e.path || '?'} · Texto: ${(e.texto || '(vazia)').replace(/\s+/g, ' ').slice(0, 160)}`;
@@ -303,18 +328,27 @@ function capturarPerfil(nome, qtd) {
     }
     const u = cap.usuarios.get(nome) || {};
     if (u.privado && !meus().length) throw new ErroPrivado();
-    const lista = videos().sort((a, b) => (b.data || 0) - (a.data || 0));
+    const lista = itens().sort((a, b) => (b.data || 0) - (a.data || 0));
     return {
       perfil: { nome, titulo: u.full_name || nome, foto: u.foto || '' },
-      videos: lista.map((m) => ({ codigo: m.codigo, thumb: m.thumb, video: m.video || null, descricao: m.descricao || '', data: m.data, duracao: m.duracao, views: m.views })),
+      videos: lista.map(paraItem),
       limitado: false,
+      fim,
     };
   });
+}
+function paraItem(m) {
+  return {
+    codigo: m.codigo, tipo: m.ehCarrossel ? 'carrossel' : 'video', thumb: m.thumb, capa: m.capa || m.thumb,
+    video: m.ehCarrossel ? null : (m.video || null), descricao: m.descricao || '', data: m.data, duracao: m.duracao, views: m.views,
+    nPaginas: m.nPaginas || (m.paginas ? m.paginas.length : null), paginas: m.paginas ? m.paginas.map((p) => ({ img: p.img, video: p.video })) : null,
+  };
 }
 
 function capturarPost(codigo, cond) {
   return exclusivo(async () => {
     cap.estado = null;
+    capPerfil = '';
     A.igAbrir(`https://www.instagram.com/p/${codigo}/`);
     const ok = await esperar(() => { const m = cap.midias.get(codigo); return !!(m && cond(m)); }, 20000);
     return ok ? cap.midias.get(codigo) : null;
@@ -353,7 +387,7 @@ function deItem(it) {
 
 async function buscarPerfil(nome, qtd) {
   if (temCaptura()) {
-    return capturarPerfil(nome, qtd);
+    return capturarPerfil(nome, qtd + 3, false);
   }
   return buscarPerfilApi(nome, qtd);
 }
@@ -408,7 +442,8 @@ async function buscar(nome) {
     const r = await buscarPerfil(nome, pref.qtd);
     E.perfil = r.perfil; E.videos = r.videos;
     E.sel = new Set(r.videos.filter((v) => !jaFeito(v.codigo)).slice(0, pref.qtd).map((v) => v.codigo));
-    pintarVideos(r.limitado);
+    filtro = 'tudo';
+    pintarVideos(r.limitado, r.fim);
     ir('videos');
     preaquecer();
   } catch (e) {
@@ -442,24 +477,33 @@ function avatar(p) {
   return p.foto ? `<img src="${cdn(p.foto)}" alt="" onerror="this.outerHTML='<span class=av>${esc(p.nome[0].toUpperCase())}</span>'">` : `<span class="av">${esc(p.nome[0].toUpperCase())}</span>`;
 }
 
-function pintarVideos(limitado) {
+const ehCarr = (v) => v && v.tipo === 'carrossel';
+let filtro = 'tudo';
+const visiveis = () => E.videos.filter((v) => filtro === 'tudo' || (filtro === 'carrossel') === ehCarr(v));
+const IC_CARR = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="13" height="13" rx="2.5"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg>';
+function pintarVideos(limitado, fim) {
   const p = E.perfil;
-  $('#perfil-cab').innerHTML = `${avatar(p)}<div><b>${esc(p.titulo)}</b><small>@${esc(p.nome)} · ${E.videos.length} vídeos</small></div>`;
+  const nc = E.videos.filter(ehCarr).length, nv = E.videos.length - nc;
+  $('#perfil-cab').innerHTML = `${avatar(p)}<div><b>${esc(p.titulo)}</b><small>@${esc(p.nome)} · ${nv} vídeo${nv === 1 ? '' : 's'}${nc ? ` · ${nc} carrosse${nc === 1 ? 'l' : 'is'}` : ''}</small></div>`;
   let aviso = '';
   if (!E.videos.length) {
-    aviso = `<div class="vazio-tela"><b>Nenhum vídeo recente</b>Os últimos posts de @${esc(p.nome)} são só fotos.${A.logado() ? '' : '<br><br><button class="link" id="btn-mais">Entrar no Instagram para buscar mais</button>'}</div>`;
+    aviso = `<div class="vazio-tela"><b>Nenhum vídeo ou carrossel recente</b>Os últimos posts de @${esc(p.nome)} são só fotos.${A.logado() ? '' : '<br><br><button class="link" id="btn-mais">Entrar no Instagram para buscar mais</button>'}</div>`;
   } else if (limitado) {
     aviso = `<div class="aviso-cartao">Sem login, o Instagram mostra só os 12 posts mais recentes.<br><button class="link" id="btn-mais">Entrar para ver mais vídeos</button></div>`;
   }
   $('#aviso-videos').innerHTML = aviso;
   const bm = $('#btn-mais'); if (bm) bm.onclick = () => { depoisDoLogin = () => buscar(p.nome); A.entrar(); };
-  $('#grade').innerHTML = E.videos.map((v, i) => `
+  $('#filtros').classList.toggle('oculto', !nc || !nv);
+  $$('#filtros button').forEach((b) => b.classList.toggle('sel', b.dataset.f === filtro));
+  const lista = visiveis();
+  $('#grade').innerHTML = lista.map((v, i) => `
     <button type="button" class="vid ${E.sel.has(v.codigo) ? 'sel' : ''}" data-c="${esc(v.codigo)}" style="animation-delay:${Math.min(i, 18) * 30}ms">
-      ${jaFeito(v.codigo) ? '<span class="feito">✓ já transcrito</span>' : ''}
+      ${jaFeito(v.codigo) ? `<span class="feito">✓ já ${ehCarr(v) ? 'lido' : 'transcrito'}</span>` : ''}
       ${v.thumb ? `<img loading="lazy" src="${cdn(v.thumb)}" alt="">` : ''}
       <span class="marca-sel"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
-      <span class="dur">${fmtDur(v.duracao)}</span>
-      ${v.views ? `<span class="vis"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>${fmtNum(v.views)}</span>` : ''}
+      ${ehCarr(v)
+    ? `<span class="dur carr">${IC_CARR}${v.nPaginas ? v.nPaginas + ' pág.' : 'Carrossel'}</span>`
+    : `<span class="dur">${fmtDur(v.duracao)}</span>${v.views ? `<span class="vis"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>${fmtNum(v.views)}</span>` : ''}`}
     </button>`).join('');
   $$('#grade .vid').forEach((el) => el.addEventListener('click', () => {
     const c = el.dataset.c;
@@ -467,20 +511,53 @@ function pintarVideos(limitado) {
     el.classList.toggle('sel', E.sel.has(c));
     A.toque(); pintarSel();
   }));
+  const mais = $('#btn-carregar');
+  mais.classList.toggle('oculto', !E.videos.length || !temCaptura());
+  mais.disabled = false;
+  mais.innerHTML = fim
+    ? '<span>O Instagram não mostrou mais posts. Tentar de novo</span>'
+    : '<span>Carregar mais posts</span>';
   pintarSel();
 }
 function pintarSel() {
-  const n = E.sel.size;
-  $('#txt-sel').innerHTML = `<b>${n}</b> de ${E.videos.length} selecionados`;
+  const lista = visiveis();
+  const n = lista.filter((v) => E.sel.has(v.codigo)).length;
+  const carr = lista.filter((v) => E.sel.has(v.codigo) && ehCarr(v)).length;
+  $('#txt-sel').innerHTML = `<b>${n}</b> de ${lista.length} selecionados`;
   $('#btn-todos').textContent = n ? 'Desmarcar todos' : 'Marcar todos';
   const b = $('#btn-transcrever');
   b.disabled = !n;
-  b.innerHTML = `<span>${n ? `Transcrever ${n} vídeo${n > 1 ? 's' : ''}` : 'Escolha os vídeos'}</span><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/></svg>`;
+  const rot = !n ? 'Escolha os posts' : !carr ? `Transcrever ${n} vídeo${n > 1 ? 's' : ''}` : carr === n ? `Ler ${n} carrosse${n > 1 ? 'is' : 'l'}` : `Baixar ${n} posts`;
+  b.innerHTML = `<span>${rot}</span><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/></svg>`;
 }
 $('#btn-todos').addEventListener('click', () => {
-  if (E.sel.size) E.sel.clear(); else E.videos.forEach((v) => E.sel.add(v.codigo));
+  const lista = visiveis();
+  if (lista.some((v) => E.sel.has(v.codigo))) lista.forEach((v) => E.sel.delete(v.codigo)); else lista.forEach((v) => E.sel.add(v.codigo));
   $$('#grade .vid').forEach((el) => el.classList.toggle('sel', E.sel.has(el.dataset.c)));
   pintarSel(); A.toque();
+});
+$$('#filtros button').forEach((b) => b.addEventListener('click', () => {
+  filtro = b.dataset.f; A.toque(); pintarVideos(false);
+}));
+$('#btn-carregar').addEventListener('click', async () => {
+  const b = $('#btn-carregar');
+  if (b.disabled || !E.perfil) return;
+  b.disabled = true; A.toque();
+  b.innerHTML = '<span>Carregando mais posts…</span><i class="girando"></i>';
+  const antes = E.videos.length;
+  try {
+    const r = await capturarPerfil(E.perfil.nome, antes + 12, true);
+    const conhecidos = new Map(E.videos.map((v) => [v.codigo, v]));
+    E.videos = r.videos.map((v) => Object.assign(conhecidos.get(v.codigo) || {}, v));
+    const novos = E.videos.length - antes;
+    pintarVideos(false, r.fim && !novos);
+    aviso(novos ? `+${novos} posts carregados` : 'Nenhum post novo apareceu. Espere um pouco e tente de novo.');
+  } catch (e) {
+    pintarVideos(false, true);
+    if (e instanceof ErroLimite) aviso('O Instagram pediu uma pausa. Tente daqui a pouco.');
+    else if (e instanceof ErroLogin) { depoisDoLogin = null; abrirFolha('f-login'); }
+    else aviso('Não consegui carregar mais agora.');
+  }
 });
 
 // ---------- Whisper (worker) ----------
@@ -617,7 +694,11 @@ async function audioDoArquivo(v) {
   return decodificar(buf, 'Não achei áudio nesse arquivo');
 }
 async function audioDe(v) {
-  if (v.arquivo) return audioDoArquivo(v);
+  if (v.arquivo) return { audio: await audioDoArquivo(v), blob: null };
+  const blob = await blobDoVideo(v);
+  return { audio: await decodificar(await blob.arrayBuffer(), 'Vídeo sem áudio'), blob };
+}
+async function blobDoVideo(v) {
   let url = v.video;
   if (!url && temCaptura()) {
     const m = await capturarPost(v.codigo, (x) => !!x.video);
@@ -640,7 +721,8 @@ async function audioDe(v) {
     if (m && m.video) { url = v.video = m.video; r = await fetch(cdn(url)).catch(() => ({ ok: false, status: 0 })); }
   }
   if (!r.ok) throw new Error('Falha ao baixar o vídeo (' + r.status + ')');
-  return decodificar(await r.arrayBuffer(), 'Vídeo sem áudio');
+  const b = await r.blob();
+  return b.type ? b : new Blob([b], { type: 'video/mp4' });
 }
 
 // ---------- arquivos do celular ----------
@@ -679,9 +761,276 @@ $('#in-arquivo').addEventListener('change', (e) => {
   sessaoDeArquivos(fs.map((f, i) => { const id = 'w' + Date.now() + i; arquivosWeb.set(id, f); return { id, nome: f.name, tamanho: f.size }; }));
 });
 
+// ---------- imagens: capa, prints do vídeo e páginas do carrossel ----------
+// ficam guardadas no próprio app (IndexedDB) até você montar o pacote
+const IDB = (() => {
+  let p = null;
+  const abrir = () => p || (p = new Promise((ok, falha) => {
+    const r = indexedDB.open('transcritor', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('midia', { keyPath: 'codigo' });
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => { p = null; falha(r.error); };
+  }));
+  const op = async (modo, fn) => {
+    const db = await abrir();
+    return new Promise((ok, falha) => {
+      const t = db.transaction('midia', modo);
+      const req = fn(t.objectStore('midia'));
+      t.oncomplete = () => ok(req ? req.result : undefined);
+      t.onerror = () => falha(t.error); t.onabort = () => falha(t.error);
+    });
+  };
+  return {
+    pegar: (c) => op('readonly', (s) => s.get(c)).catch(() => null),
+    guardar: (reg) => op('readwrite', (s) => s.put(reg)),
+    apagar: (c) => op('readwrite', (s) => s.delete(c)).catch(() => {}),
+  };
+})();
+const MAX_MIDIA = 120; // posts com imagens guardadas (os mais antigos saem)
+async function guardarMidia(codigo, arquivos) {
+  if (!arquivos.length) return;
+  await IDB.guardar({ codigo, em: Date.now(), arquivos });
+  const idx = ler('midiaIdx', {});
+  idx[codigo] = Date.now();
+  const ks = Object.keys(idx);
+  if (ks.length > MAX_MIDIA) ks.sort((a, b) => idx[a] - idx[b]).slice(0, ks.length - MAX_MIDIA).forEach((k) => { delete idx[k]; IDB.apagar(k); });
+  gravar('midiaIdx', idx);
+}
+const pad2 = (n) => String(n).padStart(2, '0');
+const extDe = (b) => (/png/.test(b.type) ? 'png' : /webp/.test(b.type) ? 'webp' : 'jpg');
+const blobB64 = (b) => new Promise((ok, falha) => {
+  const fr = new FileReader();
+  fr.onload = () => ok(String(fr.result).split(',')[1] || '');
+  fr.onerror = () => falha(fr.error);
+  fr.readAsDataURL(b);
+});
+
+async function baixarImagem(url) {
+  if (!url) throw new Error('sem imagem');
+  const r = await fetch(cdn(url)).catch(() => ({ ok: false, status: 0 }));
+  if (!r.ok) throw new Error('imagem ' + r.status);
+  const b = await r.blob();
+  if (!b.size) throw new Error('imagem vazia');
+  return b.type.startsWith('image/') ? b : new Blob([b], { type: 'image/jpeg' });
+}
+// os links das imagens expiram: abre o post de novo e pega links novos
+async function atualizarUrls(v) {
+  if (!temCaptura()) return;
+  cap.midias.delete(v.codigo);
+  const m = await capturarPost(v.codigo, (x) => !!(x.capa || x.thumb) && (!x.ehCarrossel || (x.paginas && x.paginas.length)));
+  if (!m) return;
+  if (m.capa || m.thumb) v.capa = m.capa || m.thumb;
+  if (m.ehCarrossel) v.tipo = 'carrossel';
+  if (m.paginas && m.paginas.length) v.paginas = m.paginas.map((p, k) => ({ ...((v.paginas && v.paginas[k]) || {}), img: p.img, video: p.video }));
+  if (!v.descricao && m.descricao) v.descricao = m.descricao;
+  if (m.video && !ehCarr(v)) v.video = m.video;
+}
+
+// ---------- leitura do texto das imagens (no próprio celular) ----------
+const ocrPend = new Map();
+let ocrSeq = 0;
+window.aoOcr = (id, texto) => { const f = ocrPend.get(id); if (f) { ocrPend.delete(id); f(texto || ''); } };
+async function lerTexto(blob) {
+  if (!pref.lerTexto || !A.ocr) return '';
+  try {
+    const b64 = await blobB64(blob);
+    const t = await new Promise((ok) => {
+      const id = ++ocrSeq;
+      ocrPend.set(id, ok);
+      A.ocr(id, b64);
+      setTimeout(() => { if (ocrPend.has(id)) { ocrPend.delete(id); ok(''); } }, 25000);
+    });
+    return String(t).split('\n').map((s) => s.trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  } catch (e) { return ''; }
+}
+
+// ---------- prints do vídeo ----------
+function esperarEvento(el, nome, ms) {
+  return new Promise((ok, falha) => {
+    const limpa = () => { clearTimeout(t); el.removeEventListener(nome, f); el.removeEventListener('error', e); };
+    const f = () => { limpa(); ok(); };
+    const e = () => { limpa(); falha(new Error('o vídeo não abriu')); };
+    const t = setTimeout(() => { limpa(); falha(new Error('tempo esgotado')); }, ms);
+    el.addEventListener(nome, f); el.addEventListener('error', e);
+  });
+}
+function quadroJpeg(vid) {
+  const w = vid.videoWidth, h = vid.videoHeight;
+  if (!w || !h) return Promise.resolve(null);
+  const k = Math.min(1, 1080 / w);
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(vid, 0, 0, c.width, c.height);
+  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.84));
+}
+async function printsDoVideo(blob, n, duracao) {
+  const url = URL.createObjectURL(blob);
+  const vid = document.createElement('video');
+  vid.muted = true; vid.playsInline = true; vid.preload = 'auto';
+  try {
+    vid.src = url;
+    await esperarEvento(vid, 'loadeddata', 20000);
+    const d = isFinite(vid.duration) && vid.duration > 0 ? vid.duration : (duracao || 0);
+    if (!d) return [];
+    // espalhados pelo vídeo, sem pegar o primeiro e o último quadro
+    const marcas = n === 1 ? [0.5] : Array.from({ length: n }, (_, i) => 0.12 + (0.76 * i) / (n - 1));
+    const out = [];
+    for (const f of marcas) {
+      vid.currentTime = Math.max(0.05, Math.min(d - 0.15, d * f));
+      try { await esperarEvento(vid, 'seeked', 10000); } catch (e) { continue; }
+      await dormir(80);
+      const b = await quadroJpeg(vid);
+      if (b && b.size > 2000) out.push(b);
+    }
+    return out;
+  } finally {
+    vid.removeAttribute('src');
+    try { vid.load(); } catch (e) {}
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function midiaDoVideo(v, blob) {
+  const arquivos = [];
+  let capa = null;
+  try { capa = await baixarImagem(v.capa || v.thumb); }
+  catch (e) {
+    try { await atualizarUrls(v); capa = await baixarImagem(v.capa || v.thumb); } catch (e2) {}
+  }
+  if (capa) {
+    arquivos.push({ nome: 'capa.' + extDe(capa), blob: capa });
+    if (!v.capaTexto) v.capaTexto = await lerTexto(capa);
+  }
+  if (blob && pref.prints > 0) {
+    try {
+      const qs = await printsDoVideo(blob, pref.prints, v.duracao);
+      qs.forEach((b, k) => arquivos.push({ nome: `print-${k + 1}.jpg`, blob: b }));
+    } catch (e) {}
+  }
+  v.imgs = arquivos.map((a) => a.nome);
+  try { await guardarMidia(v.codigo, arquivos); } catch (e) { v.imgs = []; }
+}
+
+async function processarCarrossel(v, passo) {
+  if (!v.paginas || !v.paginas.length) await atualizarUrls(v);
+  let pags = v.paginas;
+  if (!pags || !pags.length) throw new Error('Não consegui as páginas do carrossel');
+  const arquivos = [];
+  let renovou = false;
+  for (let k = 0; k < pags.length; k++) {
+    if (E.cancelar) throw new Error('cancelado');
+    passo && passo(`Página ${k + 1} de ${pags.length}`);
+    let b = null;
+    try { b = await baixarImagem(pags[k].img); }
+    catch (e) {
+      if (!renovou) {
+        renovou = true;
+        try { await atualizarUrls(v); pags = v.paginas || pags; b = await baixarImagem(pags[k].img); } catch (e2) {}
+      }
+    }
+    if (!b) continue;
+    arquivos.push({ nome: `pag-${pad2(k + 1)}.${extDe(b)}`, blob: b });
+    if (!pags[k].texto) pags[k].texto = await lerTexto(b);
+  }
+  if (!arquivos.length) throw new Error('Não consegui baixar as páginas');
+  v.paginas = pags; v.nPaginas = pags.length;
+  v.imgs = arquivos.map((a) => a.nome);
+  try { await guardarMidia(v.codigo, arquivos); } catch (e) { v.imgs = []; }
+}
+const textoPaginas = (v) => (v.paginas || []).map((p, k) => `Página ${k + 1}\n${p.texto || '(sem texto)'}`).join('\n\n');
+
+// ---------- pacote: .md + imagens (pasta e .zip) ----------
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+async function montarZip(arquivos) {
+  const enc = new TextEncoder();
+  const partes = [], central = [];
+  let pos = 0;
+  const d = new Date();
+  const hora = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const dia = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  for (const a of arquivos) {
+    const dados = new Uint8Array(await a.blob.arrayBuffer());
+    const nome = enc.encode(a.nome);
+    const crc = crc32(dados);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, hora, true); h.setUint16(12, dia, true); h.setUint32(14, crc, true);
+    h.setUint32(18, dados.length, true); h.setUint32(22, dados.length, true); h.setUint16(26, nome.length, true); h.setUint16(28, 0, true);
+    partes.push(h.buffer, nome, dados);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
+    c.setUint16(12, hora, true); c.setUint16(14, dia, true); c.setUint32(16, crc, true);
+    c.setUint32(20, dados.length, true); c.setUint32(24, dados.length, true); c.setUint16(28, nome.length, true);
+    c.setUint32(42, pos, true);
+    central.push(c.buffer, nome);
+    pos += 30 + nome.length + dados.length;
+  }
+  const tamC = central.reduce((s, x) => s + x.byteLength, 0);
+  const f = new DataView(new ArrayBuffer(22));
+  f.setUint32(0, 0x06054b50, true); f.setUint16(8, arquivos.length, true); f.setUint16(10, arquivos.length, true);
+  f.setUint32(12, tamC, true); f.setUint32(16, pos, true);
+  return new Blob([...partes, ...central, f.buffer], { type: 'application/zip' });
+}
+async function enviarBinario(nome, mime, blob, compartilhar) {
+  A.binInicio(nome);
+  const PED = 512 * 1024;
+  for (let i = 0; i < blob.size; i += PED) A.binParte(await blobB64(blob.slice(i, i + PED)));
+  return A.binFim(mime, !!compartilhar);
+}
+async function imagensDaSessao(s) {
+  const imagens = [], mapa = {};
+  for (let i = 0; i < s.itens.length; i++) {
+    const v = s.itens[i];
+    if (v.estado !== 'pronto' || v.arquivo) continue;
+    const reg = await IDB.pegar(v.codigo);
+    if (!reg || !reg.arquivos || !reg.arquivos.length) continue;
+    mapa[v.codigo] = {};
+    for (const a of reg.arquivos) {
+      const nome = `${pad2(i + 1)}-${a.nome}`;
+      imagens.push({ nome, blob: a.blob });
+      mapa[v.codigo][a.nome] = 'imagens/' + nome;
+    }
+  }
+  return { imagens, mapa };
+}
+async function exportarPacote() {
+  const s = E.sessao;
+  const btn = $('#btn-pacote');
+  if (!s || btn.disabled) return;
+  btn.disabled = true; A.toque();
+  aviso('Montando o pacote…');
+  try {
+    const base = nomeArquivo(s).replace(/\.md$/, '');
+    const { imagens, mapa } = await imagensDaSessao(s);
+    const md = gerarMd(s, { imagens: mapa });
+    const mdBlob = new Blob([md], { type: 'text/markdown' });
+    if (A.salvarEm) {
+      A.salvarEm(base, base + '.md', 'text/markdown', await blobB64(mdBlob));
+      for (const im of imagens) A.salvarEm(base + '/imagens', im.nome, im.blob.type || 'image/jpeg', await blobB64(im.blob));
+    }
+    const zip = await montarZip([{ nome: base + '.md', blob: mdBlob }, ...imagens.map((im) => ({ nome: 'imagens/' + im.nome, blob: im.blob }))]);
+    if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = base + '.zip'; a.click(); }
+    aviso(`${imagens.length} imagens · salvo em Downloads › Transcritor › ${base}`);
+  } catch (e) {
+    aviso('Não consegui montar o pacote: ' + ((e && e.message) || 'erro'));
+  } finally { btn.disabled = false; }
+}
+const MOTOR = 'https://claude.ai/code/artifact/d7acb9a6-714c-48f6-957f-1f8fdb246853';
+function levarAoMotor() {
+  if (!E.sessao) return;
+  A.copiar(gerarMd(E.sessao, {}));
+  A.toque();
+  aviso('Copiado ✓ No Motor, cole no bloco "Transcrições do Instagram"');
+  setTimeout(() => A.abrirLink(MOTOR), 900);
+}
+$('#btn-pacote').addEventListener('click', exportarPacote);
+$('#btn-motor').addEventListener('click', levarAoMotor);
+
 // ---------- sessão de transcrição ----------
 $('#btn-transcrever').addEventListener('click', () => {
-  const itens = E.videos.filter((v) => E.sel.has(v.codigo)).map((v) => ({ ...v, estado: 'fila', transcricao: '' }));
+  const itens = visiveis().filter((v) => E.sel.has(v.codigo)).map((v) => ({ ...v, paginas: v.paginas ? v.paginas.map((p) => ({ ...p })) : null, estado: 'fila', transcricao: '' }));
   if (!itens.length) return;
   E.sessao = { id: Date.now(), perfil: E.perfil, itens, inicio: Date.now(), fim: null, doHistorico: false };
   pintarResultado();
@@ -692,42 +1041,63 @@ $('#btn-transcrever').addEventListener('click', () => {
 const rotuloSessao = (s) => (s.perfil.arquivo ? 'arquivos do celular' : '@' + s.perfil.nome);
 function tituloDe(v, i) {
   if (nomeArq(v)) return nomeArq(v);
-  const l = (v.descricao || '').split('\n').map((s) => s.trim()).find(Boolean) || '';
-  return l ? (l.length > 90 ? l.slice(0, 90) + '…' : l) : `Vídeo ${i + 1}`;
+  const l = (v.descricao || '').split('\n').map((s) => s.trim()).find(Boolean)
+    || (v.capaTexto || '').replace(/\s+/g, ' ').trim()
+    || (v.paginas && v.paginas[0] && (v.paginas[0].texto || '').replace(/\s+/g, ' ').trim()) || '';
+  return l ? (l.length > 90 ? l.slice(0, 90) + '…' : l) : `${v.tipo === 'carrossel' ? 'Carrossel' : 'Vídeo'} ${i + 1}`;
 }
 const ESTADOS = {
   fila: ['', 'Na fila'], baixando: ['ativo', 'Baixando áudio'], ouvindo: ['ativo', 'Transcrevendo'],
+  prints: ['ativo', 'Salvando capa e prints'], lendo: ['ativo', 'Baixando as páginas'],
   pronto: ['ok', 'Pronto'], erro: ['erro', 'Falhou'], cancelado: ['', 'Cancelado'],
 };
+const linkPost = (v) => `https://www.instagram.com/${ehCarr(v) ? 'p' : 'reel'}/${v.codigo}/`;
+const precisaMidia = (v) => !v.arquivo && !(v.imgs && v.imgs.length);
+const IC_COPIA = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
 
 function pintarResultado() {
   const s = E.sessao;
   const arq = !!s.perfil.arquivo;
-  $('#res-cab').innerHTML = `${avatar(s.perfil)}<div><b>${esc(s.perfil.titulo || s.perfil.nome)}</b><small>${arq ? '' : '@' + esc(s.perfil.nome) + ' · '}${s.itens.length} ${arq ? (s.itens.length > 1 ? 'arquivos' : 'arquivo') : 'vídeos'}</small></div>`;
+  const nc = s.itens.filter(ehCarr).length, nv = s.itens.length - nc;
+  const contagem = arq ? `${s.itens.length} ${s.itens.length > 1 ? 'arquivos' : 'arquivo'}`
+    : [nv ? `${nv} vídeo${nv > 1 ? 's' : ''}` : '', nc ? `${nc} carrosse${nc > 1 ? 'is' : 'l'}` : ''].filter(Boolean).join(' · ');
+  $('#res-cab').innerHTML = `${avatar(s.perfil)}<div><b>${esc(s.perfil.titulo || s.perfil.nome)}</b><small>${arq ? '' : '@' + esc(s.perfil.nome) + ' · '}${contagem}</small></div>`;
   const icArq = '<span class="sem-img arq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4-2.5z"/></svg></span>';
-  $('#lista-res').innerHTML = s.itens.map((v, i) => `
+  $('#lista-res').innerHTML = s.itens.map((v, i) => {
+    const c = ehCarr(v);
+    const sub = c
+      ? [fmtData(v.data), v.nPaginas || (v.paginas && v.paginas.length) ? `${v.nPaginas || v.paginas.length} páginas` : 'Carrossel'].filter(Boolean).join(' · ')
+      : [fmtData(v.data), fmtDur(v.duracao), v.views ? fmtNum(v.views) + ' views' : ''].filter(Boolean).join(' · ');
+    return `
     <article class="res" id="r-${i}" style="animation-delay:${Math.min(i, 12) * 35}ms">
       <button type="button" class="res-cab">
         ${v.arquivo ? icArq : v.thumb && !s.doHistorico ? `<img src="${cdn(v.thumb)}" alt="">` : '<span class="sem-img"></span>'}
         <div><b>${esc(tituloDe(v, i))}</b>
-          <small>${[fmtData(v.data), fmtDur(v.duracao), v.views ? fmtNum(v.views) + ' views' : ''].filter(Boolean).join(' · ')}</small>
+          <small>${sub}</small>
           <span class="pilula" data-p></span></div>
         <svg class="seta" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
       </button>
       <div class="res-corpo">
-        <div class="bloco"><div class="bloco-cab"><span>Transcrição do áudio</span><button type="button" data-copiar="t">Copiar</button></div><p data-t></p></div>
-        ${v.arquivo ? '' : `<div class="bloco"><div class="bloco-cab"><span>Descrição do post</span><button type="button" data-copiar="d">Copiar</button></div><p class="${v.descricao ? '' : 'vazio'}">${esc(v.descricao || 'Sem descrição')}</p></div>`}
+        <div class="miniaturas oculto" data-imgs></div>
+        <div class="bloco"><div class="bloco-cab"><span>${c ? 'Texto das páginas' : 'Transcrição do áudio'}</span><button type="button" data-copiar="t">Copiar</button></div><p data-t></p></div>
+        ${v.arquivo ? '' : `<div class="bloco"><div class="bloco-cab"><span>Legenda do post</span><button type="button" data-copiar="d">Copiar</button></div><p class="${v.descricao ? '' : 'vazio'}">${esc(v.descricao || 'Sem legenda')}</p></div>`}
+        ${c || v.arquivo ? '' : '<div class="bloco oculto" data-capa><div class="bloco-cab"><span>Texto da capa</span><button type="button" data-copiar="c">Copiar</button></div><p data-ct></p></div>'}
         ${v.arquivo
     ? (A.salvarAudio && v.arquivo.uri ? '<button type="button" class="abrir-ig" data-audio><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg>Salvar só o áudio (.m4a)</button>' : '')
     : '<button type="button" class="abrir-ig" data-abrir><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>Abrir no Instagram</button>'}
       </div>
-    </article>`).join('');
+    </article>`;
+  }).join('');
   s.itens.forEach((v, i) => {
     const el = $('#r-' + i);
     $('.res-cab', el).onclick = () => { el.classList.toggle('aberto'); A.toque(); };
-    $('[data-copiar="t"]', el).onclick = () => { if (v.transcricao) { A.copiar(v.transcricao); aviso('Transcrição copiada'); } };
-    const bd = $('[data-copiar="d"]', el); if (bd) bd.onclick = () => { A.copiar(v.descricao || ''); aviso('Descrição copiada'); };
-    const ba = $('[data-abrir]', el); if (ba) ba.onclick = () => A.abrirLink(`https://www.instagram.com/reel/${v.codigo}/`);
+    $('[data-copiar="t"]', el).onclick = () => {
+      const t = ehCarr(v) ? textoPaginas(v) : v.transcricao;
+      if (t) { A.copiar(t); aviso(ehCarr(v) ? 'Texto das páginas copiado' : 'Transcrição copiada'); }
+    };
+    const bd = $('[data-copiar="d"]', el); if (bd) bd.onclick = () => { A.copiar(v.descricao || ''); aviso('Legenda copiada'); };
+    const bc = $('[data-copiar="c"]', el); if (bc) bc.onclick = () => { if (v.capaTexto) { A.copiar(v.capaTexto); aviso('Texto da capa copiado'); } };
+    const ba = $('[data-abrir]', el); if (ba) ba.onclick = () => A.abrirLink(linkPost(v));
     const bs = $('[data-audio]', el); if (bs) bs.onclick = () => { aviso('Extraindo o áudio…'); A.salvarAudio(v.arquivo.uri, v.arquivo.nome); };
     pintarItem(i);
   });
@@ -739,32 +1109,59 @@ function tentarDeNovo() {
   s.itens.forEach((v, i) => { if (v.estado === 'erro' || v.estado === 'cancelado') { v.estado = 'fila'; v.erro = ''; pintarItem(i); } });
   s.fim = null; rodar();
 }
+// miniaturas da capa, prints e páginas (vêm do armazenamento do app)
+const urlsMini = new Map();
+async function encherMiniaturas(i) {
+  const s = E.sessao, v = s.itens[i], el = $('#r-' + i);
+  if (!el || !v || el.dataset.mini === String(v.imgs ? v.imgs.length : 0)) return;
+  el.dataset.mini = String(v.imgs ? v.imgs.length : 0);
+  const caixa = $('[data-imgs]', el);
+  const reg = await IDB.pegar(v.codigo);
+  if (E.sessao !== s || !reg || !reg.arquivos || !reg.arquivos.length) { caixa.classList.add('oculto'); return; }
+  (urlsMini.get(i) || []).forEach((u) => URL.revokeObjectURL(u));
+  const urls = reg.arquivos.map((a) => URL.createObjectURL(a.blob));
+  urlsMini.set(i, urls);
+  caixa.innerHTML = reg.arquivos.map((a, k) => `<figure><img src="${urls[k]}" alt=""><figcaption>${esc(a.nome.replace(/\.\w+$/, '').replace('pag-', 'pág. ').replace('print-', 'print '))}</figcaption></figure>`).join('');
+  caixa.classList.remove('oculto');
+}
 function pintarItem(i) {
   const v = E.sessao.itens[i], el = $('#r-' + i);
   if (!el) return;
+  const c = ehCarr(v);
   const [cls, txt] = ESTADOS[v.estado] || ESTADOS.fila;
   const p = $('[data-p]', el);
   p.className = 'pilula ' + cls;
-  p.textContent = v.estado === 'erro' ? 'Falhou · toque para tentar de novo' : v.estado === 'baixando' && v.arquivo ? 'Lendo o arquivo' : (v.estado === 'pronto' && v.reuso ? 'Já transcrito antes' : txt);
+  p.textContent = v.estado === 'erro' ? 'Falhou · toque para tentar de novo'
+    : v.estado === 'baixando' && v.arquivo ? 'Lendo o arquivo'
+      : v.estado === 'baixando' && v.reuso ? 'Baixando o vídeo para os prints'
+        : (v.estado === 'pronto' && v.reuso ? (c ? 'Já lido antes' : 'Já transcrito antes') : txt);
   p.onclick = v.estado === 'erro' ? (ev) => { ev.stopPropagation(); tentarDeNovo(); } : null;
   const t = $('[data-t]', el);
-  t.textContent = v.transcricao || (v.estado === 'pronto' ? 'Sem fala no vídeo (provavelmente só música)' : 'Aguardando…');
-  t.className = v.transcricao ? '' : 'vazio';
+  const texto = c ? (v.paginas && v.paginas.some((x) => x.texto) ? textoPaginas(v) : '') : v.transcricao;
+  t.textContent = texto || (v.estado === 'pronto'
+    ? (c ? (pref.lerTexto ? 'Não achei texto nas páginas' : 'Leitura de texto desligada em Ajustes') : 'Sem fala no vídeo (provavelmente só música)')
+    : 'Aguardando…');
+  t.className = texto ? '' : 'vazio';
+  const bc = $('[data-capa]', el);
+  if (bc) { bc.classList.toggle('oculto', !v.capaTexto); $('[data-ct]', el).textContent = v.capaTexto || ''; }
+  if (v.estado === 'pronto' && v.imgs && v.imgs.length) encherMiniaturas(i);
 }
 function pintarPainel() {
   const s = E.sessao, tot = s.itens.length;
   const feitos = s.itens.filter((v) => ['pronto', 'erro', 'cancelado'].includes(v.estado)).length;
   const prontos = s.itens.filter((v) => v.estado === 'pronto').length;
+  const soVideos = !s.itens.some(ehCarr);
   $('#pp-barra').style.width = (tot ? (feitos / tot) * 100 : 0) + '%';
   const terminado = feitos === tot;
   $('#painel').classList.toggle('feito', terminado && prontos > 0);
   if (terminado) {
-    $('#pp-titulo').textContent = prontos === tot ? (tot === 1 ? '1 transcrição pronta ✓' : `${tot} transcrições prontas ✓`) : `${prontos} de ${tot} prontas`;
+    const nome = soVideos ? (tot === 1 ? 'transcrição pronta' : 'transcrições prontas') : (tot === 1 ? 'post pronto' : 'posts prontos');
+    $('#pp-titulo').textContent = prontos === tot ? `${tot} ${nome} ✓` : `${prontos} de ${tot} prontos`;
     $('#pp-eta').textContent = s.fim ? `em ${Math.max(1, Math.round((s.fim - s.inicio) / 60000))} min` : '';
-    if (!s.doHistorico) $('#pp-sub').textContent = s.perfil.arquivo ? 'Toque no arquivo para ver o texto ou salvar só o áudio.' : 'Toque num vídeo para ver o texto. Use "Enviar .md" para mandar ao Claude.';
+    if (!s.doHistorico) $('#pp-sub').textContent = s.perfil.arquivo ? 'Toque no arquivo para ver o texto ou salvar só o áudio.' : 'Toque num post para ver o texto e as imagens.';
     else $('#pp-sub').textContent = `Salvo em ${new Date(s.id).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`;
   } else {
-    $('#pp-titulo').textContent = `Transcrevendo ${Math.min(feitos + 1, tot)} de ${tot}`;
+    $('#pp-titulo').textContent = `${soVideos ? 'Transcrevendo' : 'Processando'} ${Math.min(feitos + 1, tot)} de ${tot}`;
     const tempos = s.itens.filter((v) => v.ms).map((v) => v.ms);
     if (tempos.length) {
       const med = tempos.reduce((a, b) => a + b, 0) / tempos.length;
@@ -772,6 +1169,10 @@ function pintarPainel() {
       $('#pp-eta').textContent = rest > 90 ? `~${Math.round(rest / 60)} min` : `~${rest} s`;
     } else $('#pp-eta').textContent = '';
   }
+  const temPronto = prontos > 0;
+  $('#acoes-sessao').classList.toggle('oculto', !temPronto || !!s.perfil.arquivo);
+  $('#btn-pacote').disabled = !temPronto;
+  $('#btn-motor').disabled = !temPronto;
   $('#btn-enviar').disabled = !acumulado().length;
   $('#btn-copiar-tudo').disabled = !acumulado().length;
   $('#btn-enviar span').textContent = `Enviar .md (${acumulado().length})`;
@@ -783,53 +1184,92 @@ async function rodar() {
   E.rodando = true; E.cancelar = false;
   A.manterTelaLigada(true);
   $('#pp-sub').textContent = turboLigado() ? 'Modo turbo ⚡' : (modeloPronto ? '' : 'Ligando o motor de transcrição…');
-  let proximoAudio = null;
+  // o que já foi feito antes: aproveita o texto e só busca as imagens que faltam
   s.itens.forEach((v) => {
-    if (v.estado !== 'pronto' && jaFeito(v.codigo)) { v.transcricao = memoria[v.codigo].transcricao; v.estado = 'pronto'; v.reuso = true; }
+    if (v.estado === 'pronto' || !jaFeito(v.codigo)) return;
+    const m = memoria[v.codigo];
+    v.transcricao = m.transcricao || '';
+    if (m.capaTexto && !v.capaTexto) v.capaTexto = m.capaTexto;
+    if (m.paginas && m.paginas.length) {
+      if (!v.paginas || !v.paginas.length) v.paginas = m.paginas.map((x) => ({ ...x }));
+      else m.paginas.forEach((x, k) => { if (v.paginas[k] && !v.paginas[k].texto) v.paginas[k].texto = x.texto; });
+    }
+    if (m.imgs && !v.imgs) v.imgs = m.imgs;
+    v.reuso = true;
+    if (!precisaMidia(v)) v.estado = 'pronto';
   });
   s.itens.forEach((v, i) => pintarItem(i)); pintarPainel();
   const pendente = (i) => s.itens[i] && s.itens[i].estado !== 'pronto';
   const proxPendente = (i) => { while (i < s.itens.length && !pendente(i)) i++; return i; };
-  const carregarAudio = (i) => (i < s.itens.length ? audioDe(s.itens[i]).then((a) => ({ a }), (e) => ({ e })) : null);
+  const carregar = (i) => {
+    if (i >= s.itens.length) return null;
+    const v = s.itens[i];
+    if (ehCarr(v)) return Promise.resolve({ a: null });
+    if (v.reuso) return blobDoVideo(v).then((blob) => ({ a: { audio: null, blob } }), () => ({ a: { audio: null, blob: null } }));
+    return audioDe(v).then((a) => ({ a }), (e) => ({ e }));
+  };
   const totalN = s.itens.length;
   const feitosN = () => s.itens.filter((x) => ['pronto', 'erro', 'cancelado'].includes(x.estado)).length;
-  try { A.notificar && A.notificar('inicio', `Transcrevendo ${rotuloSessao(s)}`, `${feitosN()} de ${totalN} prontos`, feitosN(), totalN); } catch (e) {}
+  const rotulo = s.itens.some(ehCarr) ? 'Processando' : 'Transcrevendo';
+  try { A.notificar && A.notificar('inicio', `${rotulo} ${rotuloSessao(s)}`, `${feitosN()} de ${totalN} prontos`, feitosN(), totalN); } catch (e) {}
   guardarSessao();
   let iProx = proxPendente(0);
-  proximoAudio = carregarAudio(iProx);
+  let proximo = carregar(iProx);
   for (let i = iProx; i < s.itens.length; i = proxPendente(i + 1)) {
     if (E.cancelar || E.sessao !== s) break;
     const v = s.itens[i];
     const t0 = Date.now();
-    v.estado = 'baixando'; v.erro = ''; pintarItem(i); pintarPainel();
-    const res = await proximoAudio;
-    proximoAudio = carregarAudio(proxPendente(i + 1));
-    if (res.e) { v.estado = 'erro'; v.erro = res.e.message; pintarItem(i); pintarPainel(); continue; }
-    v.estado = 'ouvindo'; pintarItem(i);
-    try {
-      const tr = await transcreverMelhor(res.a);
-      v.transcricao = tr.texto;
-      v.estado = 'pronto'; v.ms = Date.now() - t0;
-      lembrar(v, s.perfil.nome);
-      if (tr.turbo) $('#pp-sub').textContent = 'Modo turbo ⚡';
-      if (!$('#pp-sub').textContent.startsWith('Baixando')) $('#pp-sub').textContent = device === 'webgpu' ? 'Usando a GPU do celular' : '';
-      else $('#pp-sub').textContent = '';
-      A.toque();
-    } catch (e) {
-      v.estado = 'erro'; v.erro = (e.message || 'erro').slice(0, 60);
+    v.erro = '';
+    if (ehCarr(v)) {
+      await proximo;
+      proximo = carregar(proxPendente(i + 1));
+      v.estado = 'lendo'; pintarItem(i); pintarPainel();
+      try {
+        await processarCarrossel(v, (t) => { $('#pp-sub').textContent = t; });
+        v.estado = 'pronto'; v.ms = Date.now() - t0;
+        lembrar(v, s.perfil.nome);
+        $('#pp-sub').textContent = '';
+        A.toque();
+      } catch (e) {
+        v.estado = E.cancelar ? 'cancelado' : 'erro'; v.erro = ((e && e.message) || 'erro').slice(0, 60);
+      }
+    } else {
+      v.estado = 'baixando'; pintarItem(i); pintarPainel();
+      const res = await proximo;
+      proximo = carregar(proxPendente(i + 1));
+      if (res.e) { v.estado = 'erro'; v.erro = res.e.message; pintarItem(i); pintarPainel(); continue; }
+      try {
+        if (!v.reuso) {
+          v.estado = 'ouvindo'; pintarItem(i);
+          const tr = await transcreverMelhor(res.a.audio);
+          v.transcricao = tr.texto;
+          if (tr.turbo) $('#pp-sub').textContent = 'Modo turbo ⚡';
+          if (!$('#pp-sub').textContent.startsWith('Baixando')) $('#pp-sub').textContent = device === 'webgpu' ? 'Usando a GPU do celular' : '';
+          else $('#pp-sub').textContent = '';
+        }
+        if (!v.arquivo) {
+          v.estado = 'prints'; pintarItem(i);
+          try { await midiaDoVideo(v, res.a.blob); } catch (e) {}
+        }
+        v.estado = 'pronto'; v.ms = Date.now() - t0;
+        lembrar(v, s.perfil.nome);
+        A.toque();
+      } catch (e) {
+        v.estado = 'erro'; v.erro = (e.message || 'erro').slice(0, 60);
+      }
     }
     pintarItem(i); pintarPainel(); guardarSessao();
-    try { A.notificar && A.notificar('progresso', `Transcrevendo ${rotuloSessao(s)}`, `${feitosN()} de ${totalN} prontos`, feitosN(), totalN); } catch (e) {}
+    try { A.notificar && A.notificar('progresso', `${rotulo} ${rotuloSessao(s)}`, `${feitosN()} de ${totalN} prontos`, feitosN(), totalN); } catch (e) {}
     if (i === 0 && v.estado === 'pronto') $('#r-0').classList.add('aberto');
   }
   if (E.sessao === s) {
-    s.itens.forEach((v, i) => { if (['fila', 'baixando', 'ouvindo'].includes(v.estado)) { v.estado = 'cancelado'; pintarItem(i); } });
+    s.itens.forEach((v, i) => { if (['fila', 'baixando', 'ouvindo', 'prints', 'lendo'].includes(v.estado)) { v.estado = 'cancelado'; pintarItem(i); } });
     s.fim = Date.now();
     pintarPainel();
     guardarHistorico(s);
     guardarSessao();
     const ok = s.itens.filter((x) => x.estado === 'pronto').length;
-    try { A.notificar && A.notificar('fim', `${ok} transcrições prontas ✓`, `${rotuloSessao(s)} · toque para ver`, totalN, totalN); } catch (e) {}
+    try { A.notificar && A.notificar('fim', `${ok} ${s.itens.some(ehCarr) ? 'posts prontos' : 'transcrições prontas'} ✓`, `${rotuloSessao(s)} · toque para ver`, totalN, totalN); } catch (e) {}
   } else {
     try { A.notificar && A.notificar('parar', '', '', 0, 0); } catch (e) {}
   }
@@ -847,10 +1287,11 @@ function esquecerSessao() { try { localStorage.removeItem('sessaoAtual'); } catc
 function restaurarSessao() {
   const s = ler('sessaoAtual', null);
   if (!s || !s.itens || !s.perfil) return;
-  const pend = s.itens.some((v) => ['fila', 'baixando', 'ouvindo'].includes(v.estado));
+  const ativos = ['fila', 'baixando', 'ouvindo', 'prints', 'lendo'];
+  const pend = s.itens.some((v) => ativos.includes(v.estado));
   if (Date.now() - (s.salvoEm || 0) > 6 * 3600 * 1000) { esquecerSessao(); return; }
   if (!pend && Date.now() - (s.fim || 0) > 30 * 60 * 1000) return;
-  s.itens.forEach((v) => { if (v.estado === 'baixando' || v.estado === 'ouvindo') v.estado = 'fila'; });
+  s.itens.forEach((v) => { if (ativos.includes(v.estado)) v.estado = 'fila'; });
   E.sessao = s; E.perfil = s.perfil;
   pintarResultado();
   ir('resultado');
@@ -858,26 +1299,59 @@ function restaurarSessao() {
 }
 
 // ---------- markdown ----------
-function gerarMd(s) {
+// imgs: { 'capa.jpg': 'imagens/01-capa.jpg', ... } (só quando o .md vai junto com as imagens)
+function blocoMd(v, i, imgs, perfil) {
+  const c = ehCarr(v);
+  const img = (nome, alt) => (imgs && imgs[nome] ? `![${alt}](${imgs[nome]})` : '');
+  const info = [v.data ? 'Publicado: ' + new Date(v.data * 1000).toLocaleDateString('pt-BR') : '', !c && v.duracao ? 'Duração: ' + fmtDur(v.duracao) : '', v.views ? 'Visualizações: ' + v.views.toLocaleString('pt-BR') : ''].filter(Boolean).join(' · ');
+  const l = [`## ${i + 1}. ${tituloDe(v, i)}`];
+  if (v.arquivo) {
+    l.push(`Arquivo do celular: ${nomeArq(v)}  `, info, '', '### Transcrição do áudio', v.transcricao || '_(sem fala detectada)_', '', '---', '');
+    return l;
+  }
+  const nPag = v.nPaginas || (v.paginas && v.paginas.length) || 0;
+  l.push(`Tipo: ${c ? `Carrossel${nPag ? ` · ${nPag} páginas` : ''}` : 'Vídeo'}  `);
+  if (perfil) l.push(`Perfil: @${perfil}  `);
+  l.push(`Link: ${linkPost(v)}  `);
+  if (info) l.push(info);
+  l.push('');
+  const nomes = Object.keys(imgs || {});
+  const capa = nomes.find((n) => /^capa\./.test(n));
+  if (capa) l.push(img(capa, 'Capa'), '');
+  if (c) {
+    l.push('### Descrição do post', v.descricao || '_(sem legenda)_', '', '### Texto das páginas');
+    (v.paginas || []).forEach((p, k) => {
+      const nome = nomes.find((n) => n.startsWith(`pag-${pad2(k + 1)}.`));
+      l.push(`#### Página ${k + 1}`);
+      if (nome) l.push(img(nome, `Página ${k + 1}`));
+      l.push(p.texto || '_(sem texto)_', '');
+    });
+    if (!(v.paginas || []).length) l.push('_(páginas não encontradas)_', '');
+  } else {
+    l.push('### Transcrição do áudio', v.transcricao || '_(sem fala detectada)_', '',
+      '### Descrição do post', v.descricao || '_(sem legenda)_', '');
+    if (v.capaTexto) l.push('### Texto da capa', v.capaTexto, '');
+    const prints = nomes.filter((n) => /^print-/.test(n)).sort();
+    if (prints.length) l.push('### Prints do vídeo', prints.map((n, k) => img(n, `Print ${k + 1}`)).join(' '), '');
+  }
+  l.push('---', '');
+  return l;
+}
+function gerarMd(s, opts) {
+  const o = opts || {};
   const agora = new Date(s.fim || Date.now());
   const p = s.perfil;
+  const prontos = s.itens.filter((v) => v.estado === 'pronto');
+  const nc = prontos.filter(ehCarr).length, nv = prontos.length - nc;
   const linhas = [
     `# Transcrições · @${p.nome}`,
     `Perfil: https://www.instagram.com/${p.nome}/  `,
-    `Coletado em ${agora.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${s.itens.filter((v) => v.estado === 'pronto').length} vídeos`,
+    `Coletado em ${agora.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${[`${nv} vídeo${nv === 1 ? '' : 's'}`, nc ? `${nc} carrosse${nc === 1 ? 'l' : 'is'}` : ''].filter(Boolean).join(' · ')}`,
     '', '---', '',
   ];
   s.itens.forEach((v, i) => {
     if (v.estado !== 'pronto') return;
-    const info = [v.data ? 'Publicado: ' + new Date(v.data * 1000).toLocaleDateString('pt-BR') : '', v.duracao ? 'Duração: ' + fmtDur(v.duracao) : '', v.views ? 'Visualizações: ' + v.views.toLocaleString('pt-BR') : ''].filter(Boolean).join(' · ');
-    if (v.arquivo) {
-      linhas.push(`## ${i + 1}. ${tituloDe(v, i)}`, `Arquivo do celular: ${nomeArq(v)}  `, info, '',
-        '### Transcrição do áudio', v.transcricao || '_(sem fala detectada)_', '', '---', '');
-      return;
-    }
-    linhas.push(`## ${i + 1}. ${tituloDe(v, i)}`, `Link: https://www.instagram.com/reel/${v.codigo}/  `, info, '',
-      '### Transcrição do áudio', v.transcricao || '_(sem fala detectada)_', '',
-      '### Descrição do post', v.descricao || '_(sem descrição)_', '', '---', '');
+    linhas.push(...blocoMd(v, i, o.imagens ? o.imagens[v.codigo] : null, null));
   });
   return linhas.join('\n');
 }
@@ -891,20 +1365,10 @@ function gerarMdAcumulado() {
   const perfis = [...new Set(lista.map((m) => (m.arquivo ? 'arquivos do celular' : '@' + m.perfil)))];
   const linhas = [
     `# Transcrições · acumulado (${perfis.join(', ')})`,
-    `Atualizado em ${agora.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${lista.length} vídeos (os ${pref.limite} mais recentes)`,
+    `Atualizado em ${agora.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${lista.length} posts (os ${pref.limite} mais recentes)`,
     '', '---', '',
   ];
-  lista.forEach((m, i) => {
-    const info = [m.data ? 'Publicado: ' + new Date(m.data * 1000).toLocaleDateString('pt-BR') : '', m.duracao ? 'Duração: ' + fmtDur(m.duracao) : '', m.views ? 'Visualizações: ' + m.views.toLocaleString('pt-BR') : ''].filter(Boolean).join(' · ');
-    if (m.arquivo) {
-      linhas.push(`## ${i + 1}. ${tituloDe(m, i)}`, `Arquivo do celular: ${m.arquivo}  `, info, '',
-        '### Transcrição do áudio', m.transcricao || '_(sem fala detectada)_', '', '---', '');
-      return;
-    }
-    linhas.push(`## ${i + 1}. ${tituloDe(m, i)}`, `Perfil: @${m.perfil}  `, `Link: https://www.instagram.com/reel/${m.codigo}/  `, info, '',
-      '### Transcrição do áudio', m.transcricao || '_(sem fala detectada)_', '',
-      '### Descrição do post', m.descricao || '_(sem descrição)_', '', '---', '');
-  });
+  lista.forEach((m, i) => linhas.push(...blocoMd(m, i, null, m.arquivo ? null : m.perfil)));
   return linhas.join('\n');
 }
 $('#btn-enviar').addEventListener('click', () => { A.toque(); A.compartilhar('Transcricoes-acumulado.md', gerarMdAcumulado()); });
@@ -916,7 +1380,10 @@ function guardarHistorico(s) {
   const h = ler('historico', []).filter((x) => x.id !== s.id);
   const p = s.perfil;
   h.unshift({ id: s.id, inicio: s.inicio, fim: s.fim, perfil: { nome: p.nome, titulo: p.titulo, arquivo: !!p.arquivo },
-    itens: s.itens.map(({ codigo, descricao, data, duracao, views, estado, transcricao, arquivo }) => ({ codigo, descricao, data, duracao, views, estado, transcricao, arquivo: arquivo ? { uri: arquivo.uri || '', nome: arquivo.nome, tamanho: arquivo.tamanho } : undefined })) });
+    itens: s.itens.map(({ codigo, descricao, data, duracao, views, estado, transcricao, arquivo, tipo, capaTexto, nPaginas, paginas, imgs }) => ({
+      codigo, descricao, data, duracao, views, estado, transcricao, arquivo: arquivo ? { uri: arquivo.uri || '', nome: arquivo.nome, tamanho: arquivo.tamanho } : undefined,
+      tipo, capaTexto, nPaginas, paginas: paginas ? paginas.map((x) => ({ texto: x.texto || '' })) : undefined, imgs,
+    })) });
   gravar('historico', h.slice(0, 25));
   pintarRecentes();
 }
@@ -927,7 +1394,7 @@ function pintarRecentes() {
     const n = x.itens.filter((v) => v.estado === 'pronto').length;
     const d = new Date(x.id).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', '');
     return `<button type="button" class="recente" data-h="${x.id}"><span class="av">${esc(x.perfil.nome[0].toUpperCase())}</span>
-      <div><b>${x.perfil.arquivo ? esc(x.itens.length === 1 ? nomeArq(x.itens[0]) : 'Arquivos do celular') : '@' + esc(x.perfil.nome)}</b><small>${n} transcriç${n === 1 ? 'ão' : 'ões'} · ${d}</small></div>
+      <div><b>${x.perfil.arquivo ? esc(x.itens.length === 1 ? nomeArq(x.itens[0]) : 'Arquivos do celular') : '@' + esc(x.perfil.nome)}</b><small>${n} ${x.itens.some((v) => v.tipo === 'carrossel') ? (n === 1 ? 'post' : 'posts') : (n === 1 ? 'transcrição' : 'transcrições')} · ${d}</small></div>
       <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>`;
   }).join('');
   $$('#lista-recentes .recente').forEach((b) => b.addEventListener('click', () => {

@@ -4,6 +4,18 @@
   if (window.__tc) return;
   window.__tc = 1;
 
+  // imagem em tamanho cheio (a maior que o Instagram oferece)
+  function maior(o) {
+    var cand = o && o.image_versions2 && o.image_versions2.candidates;
+    if (cand && cand.length) {
+      var b = cand[0];
+      for (var i = 1; i < cand.length; i++) if ((cand[i].width || 0) > (b.width || 0)) b = cand[i];
+      return b.url;
+    }
+    if (o && o.display_resources && o.display_resources.length) return o.display_resources[o.display_resources.length - 1].src;
+    return (o && (o.display_url || o.display_uri || o.thumbnail_src)) || null;
+  }
+
   function norm(o, c) {
     var cap = (o.caption && o.caption.text) || '';
     if (!cap && o.edge_media_to_caption && o.edge_media_to_caption.edges && o.edge_media_to_caption.edges[0])
@@ -11,27 +23,40 @@
     var vv = (o.video_versions && o.video_versions[0] && o.video_versions[0].url) || o.video_url || null;
     var cand = o.image_versions2 && o.image_versions2.candidates;
     var iv = (cand && cand.length && cand[cand.length > 2 ? 1 : 0].url) || o.display_uri || o.thumbnail_src || o.display_url || null;
+    var filhos = o.carousel_media ||
+      (o.edge_sidecar_to_children && o.edge_sidecar_to_children.edges && o.edge_sidecar_to_children.edges.map(function (e) { return e.node; }));
+    var paginas = null;
+    if (filhos && filhos.length) {
+      paginas = filhos.map(function (f) {
+        return { img: maior(f), video: (f.video_versions && f.video_versions[0] && f.video_versions[0].url) || f.video_url || null };
+      });
+    }
+    var carrossel = o.media_type === 8 || o.__typename === 'GraphSidecar' || o.__typename === 'XDTGraphSidecar' || !!(paginas && paginas.length);
     return {
       codigo: c,
-      video: vv,
+      video: carrossel ? null : vv,
       thumb: iv,
+      capa: maior(o) || iv,
       descricao: cap,
       data: o.taken_at || o.taken_at_timestamp || null,
       duracao: o.video_duration || null,
       views: o.play_count || o.ig_play_count || o.view_count || o.video_view_count || null,
-      ehVideo: o.media_type === 2 || !!vv || o.is_video === true || o.product_type === 'clips',
+      ehCarrossel: carrossel,
+      nPaginas: o.carousel_media_count || (paginas && paginas.length) || null,
+      paginas: paginas,
+      ehVideo: !carrossel && (o.media_type === 2 || !!vv || o.is_video === true || o.product_type === 'clips'),
       dono: (o.user && o.user.username) || (o.owner && o.owner.username) || null,
     };
   }
 
-  function varre(o, out, d) {
+  function varre(o, out, d, filho) {
     if (!o || typeof o !== 'object' || d > 45) return;
     if (Array.isArray(o)) {
-      for (var i = 0; i < o.length; i++) varre(o[i], out, d + 1);
+      for (var i = 0; i < o.length; i++) varre(o[i], out, d + 1, filho);
       return;
     }
     var c = o.code || o.shortcode;
-    if (typeof c === 'string' && c.length > 5 &&
+    if (!filho && typeof c === 'string' && c.length > 5 &&
         (o.media_type !== undefined || o.video_versions || o.is_video !== undefined || o.image_versions2 || o.display_url)) {
       out.m.push(norm(o, c));
     }
@@ -43,7 +68,8 @@
         privado: !!o.is_private,
       });
     }
-    for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) varre(o[k], out, d + 1);
+    for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k))
+      varre(o[k], out, d + 1, filho || k === 'carousel_media' || k === 'edge_sidecar_to_children');
   }
 
   function envia(texto) {

@@ -14,6 +14,7 @@ android {
         targetSdk = 34
         versionCode = build
         versionName = "1.0.$build"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -45,4 +46,6 @@ android {
 dependencies {
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("androidx.core:core:1.13.1")
+    // leitura do texto das imagens, no próprio celular (modelo embutido, funciona sem internet)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

@@ -235,3 +235,20 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .ex-nota{color:var(--mudo);font-size:13px;line-height:1.55;margin-top:18px;padding:12px 14px;border:1px dashed var(--borda2);border-radius:16px}
 .ex-nota b{color:var(--texto)}
 .ex-ok{color:var(--ok);font-size:13px;font-weight:600;margin-top:8px}
+
+/* v1.0.11: carrosséis, prints, carregar mais, pacote */
+.filtros{margin:0 0 12px}
+.filtros button{height:36px;font-size:13.5px}
+.vid .dur.carr{display:flex;align-items:center;gap:4px}
+.vid .dur.carr svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.carregar{position:relative;width:100%;margin:14px 0 0;height:50px;font-size:14px;color:var(--mudo)}
+.carregar .girando{position:static;width:16px;height:16px;border-width:2px}
+.acoes-sessao{display:flex;gap:10px;margin:0 0 14px}
+.acoes-sessao .secundario{flex:1;height:50px;font-size:13.5px;padding:0 10px;border-radius:15px}
+.acoes-sessao svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.acoes-sessao .destaque{border-color:rgba(255,154,61,.45);color:var(--a1)}
+.miniaturas{display:flex;gap:8px;overflow-x:auto;padding:2px 0 4px;margin-top:4px;scrollbar-width:none}
+.miniaturas::-webkit-scrollbar{display:none}
+.miniaturas figure{flex:none;margin:0;width:84px}
+.miniaturas img{width:84px;height:112px;object-fit:cover;border-radius:10px;border:1px solid var(--borda);display:block;background:var(--sup)}
+.miniaturas figcaption{font-size:11px;color:var(--mudo);text-align:center;margin-top:3px}

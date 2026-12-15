@@ -51,6 +51,16 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 public class MainActivity extends Activity {
 
@@ -799,6 +809,109 @@ public class MainActivity extends Activity {
                     "window.scrollBy(0,Math.max(1500,document.body.scrollHeight));window.__tcVarre&&__tcVarre();", null));
         }
 
+        /** O Instagram às vezes só carrega mais posts se a página subir um pouco e descer de novo. */
+        @JavascriptInterface
+        public void igRolarVolta() {
+            runOnUiThread(() -> ig.evaluateJavascript(
+                    "window.scrollBy(0,-2500);setTimeout(function(){window.scrollTo(0,document.body.scrollHeight);window.__tcVarre&&__tcVarre();},700);", null));
+        }
+
+        /** Lê o texto de uma imagem (capa ou página de carrossel) no próprio celular, sem internet. */
+        @JavascriptInterface
+        public void ocr(int id, String base64) {
+            new Thread(() -> {
+                String texto = "";
+                try {
+                    byte[] d = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+                    Bitmap bm = BitmapFactory.decodeByteArray(d, 0, d.length);
+                    if (bm != null) {
+                        Text t = Tasks.await(leitor().process(InputImage.fromBitmap(bm, 0)), 20, TimeUnit.SECONDS);
+                        texto = t.getText();
+                        bm.recycle();
+                    }
+                } catch (Throwable ignored) {
+                }
+                js("window.aoOcr && window.aoOcr(" + id + "," + JSONObject.quote(texto) + ")");
+            }).start();
+        }
+
+        /** Grava um arquivo numa subpasta de Downloads/Transcritor (ex.: perfil-data/imagens). */
+        @JavascriptInterface
+        public boolean salvarEm(String subpasta, String nome, String mime, String base64) {
+            try {
+                byte[] dados = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+                String sub = subpasta == null ? "" : subpasta.replaceAll("[^A-Za-z0-9._/ -]", "_").replace("..", "_");
+                return inserirDownload(nome, mime, sub, dados) != null;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        /** Arquivo grande (ex.: .zip do pacote) chega em pedaços: início, partes e fim. */
+        @JavascriptInterface
+        public void binInicio(String nome) {
+            synchronized (MainActivity.this) {
+                try {
+                    if (binSaida != null) binSaida.close();
+                } catch (Exception ignored) {
+                }
+                binSaida = null;
+                binNome = nome.replaceAll("[\\/:*?\"<>|]", "_");
+                try {
+                    File dir = new File(getCacheDir(), "pacote");
+                    dir.mkdirs();
+                    File[] velhos = dir.listFiles();
+                    if (velhos != null) for (File f : velhos) f.delete();
+                    binArquivo = new File(dir, binNome);
+                    binSaida = new java.io.FileOutputStream(binArquivo);
+                } catch (Exception e) {
+                    binArquivo = null;
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public void binParte(String base64) {
+            synchronized (MainActivity.this) {
+                try {
+                    if (binSaida != null) binSaida.write(android.util.Base64.decode(base64, android.util.Base64.DEFAULT));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public boolean binFim(String mime, boolean compartilhar) {
+            Uri u;
+            synchronized (MainActivity.this) {
+                try {
+                    if (binSaida == null || binArquivo == null) return false;
+                    binSaida.close();
+                    binSaida = null;
+                    u = inserirDownload(binNome, mime, "", lerArquivo(binArquivo));
+                    binArquivo.delete();
+                } catch (Exception e) {
+                    return false;
+                }
+            }
+            if (u == null) return false;
+            if (compartilhar) {
+                final Uri fu = u;
+                runOnUiThread(() -> {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_SEND);
+                        i.setType(mime);
+                        i.putExtra(Intent.EXTRA_STREAM, fu);
+                        i.putExtra(Intent.EXTRA_SUBJECT, binNome);
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(i, "Enviar pacote"));
+                    } catch (Exception ignored) {
+                    }
+                });
+            }
+            return true;
+        }
+
         @JavascriptInterface
         public void igPedirEstado() {
             runOnUiThread(() -> ig.evaluateJavascript("window.__tcVarre&&__tcVarre();window.__tcEstado&&__tcEstado();", null));
@@ -890,6 +1003,55 @@ public class MainActivity extends Activity {
                 i.putExtra(Intent.EXTRA_TEXT, conteudo);
                 startActivity(Intent.createChooser(i, "Enviar texto"));
             });
+        }
+    }
+
+    private java.io.FileOutputStream binSaida = null;
+    private File binArquivo = null;
+    private String binNome = "";
+    private TextRecognizer leitorTexto = null;
+
+    private synchronized TextRecognizer leitor() {
+        if (leitorTexto == null) leitorTexto = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+        return leitorTexto;
+    }
+
+    private static byte[] lerArquivo(File f) throws java.io.IOException {
+        try (InputStream in = new FileInputStream(f); ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.max(1024, f.length()))) {
+            byte[] b = new byte[65536];
+            int n;
+            while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    /** Grava em Downloads/Transcritor[/subpasta]. Se já existir com o mesmo nome, substitui. */
+    private Uri inserirDownload(String nome, String mime, String subpasta, byte[] dados) {
+        try {
+            String rel = Environment.DIRECTORY_DOWNLOADS + "/Transcritor" + (subpasta == null || subpasta.isEmpty() ? "" : "/" + subpasta);
+            Uri u = null;
+            try (android.database.Cursor c = getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.MediaColumns._ID},
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                    new String[]{nome, rel + "/"}, null)) {
+                if (c != null && c.moveToFirst())
+                    u = android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0));
+            } catch (Exception ignored) {
+            }
+            if (u == null) {
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, nome);
+                v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, rel);
+                u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (u == null) return null;
+            }
+            try (OutputStream out = getContentResolver().openOutputStream(u, "wt")) {
+                out.write(dados);
+            }
+            return u;
+        } catch (Exception e) {
+            return null;
         }
     }
 

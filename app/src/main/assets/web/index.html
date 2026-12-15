@@ -33,7 +33,7 @@
     </div>
     <div class="hero">
       <h1>Do perfil ao texto,<br><span class="grad">em poucos toques.</span></h1>
-      <p>Digite o @ e receba a transcrição dos últimos vídeos, pronta para virar carrossel.</p>
+      <p>Digite o @ e receba a transcrição dos vídeos e o texto dos carrosséis, com capa e prints.</p>
     </div>
 
     <form id="form-busca" class="cartao busca" autocomplete="off">
@@ -42,7 +42,7 @@
         <input id="in-perfil" type="text" inputmode="text" autocapitalize="none" spellcheck="false" placeholder="perfil do instagram" enterkeyhint="search">
         <button type="button" class="colar" id="btn-colar">Colar</button>
       </label>
-      <div class="rotulo">Quantos vídeos?</div>
+      <div class="rotulo">Quantos posts?</div>
       <div class="segmentos" id="seg-qtd">
         <button type="button" data-q="3">3</button>
         <button type="button" data-q="6">6</button>
@@ -51,7 +51,7 @@
         <button type="button" data-q="18">18</button>
       </div>
       <button class="primario" type="submit" id="btn-buscar">
-        <span>Buscar vídeos</span>
+        <span>Buscar posts</span>
         <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
       </button>
     </form>
@@ -118,7 +118,13 @@
   </div>
   <div class="rolagem">
     <div id="aviso-videos"></div>
+    <div class="segmentos filtros oculto" id="filtros">
+      <button type="button" data-f="tudo">Tudo</button>
+      <button type="button" data-f="video">Vídeos</button>
+      <button type="button" data-f="carrossel">Carrosséis</button>
+    </div>
     <div class="grade" id="grade"></div>
+    <button type="button" class="secundario carregar oculto" id="btn-carregar"><span>Carregar mais posts</span></button>
     <div class="respiro"></div>
   </div>
   <footer class="rodape">
@@ -138,6 +144,10 @@
       <div class="pp-linha"><b id="pp-titulo">Preparando…</b><span id="pp-eta"></span></div>
       <div class="barra"><i id="pp-barra"></i></div>
       <div class="pp-sub" id="pp-sub"></div>
+    </div>
+    <div class="acoes-sessao oculto" id="acoes-sessao">
+      <button class="secundario" id="btn-pacote" type="button"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Pacote .md + imagens</span></button>
+      <button class="secundario destaque" id="btn-motor" type="button"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span>Levar ao Motor</span></button>
     </div>
     <div id="lista-res"></div>
     <div class="respiro"></div>
@@ -166,6 +176,16 @@
     <button type="button" data-v="en">Inglês</button>
     <button type="button" data-v="es">Espanhol</button>
   </div>
+  <div class="rotulo">Prints de cada vídeo</div>
+  <div class="segmentos" data-grupo="prints">
+    <button type="button" data-v="0">Nenhum</button>
+    <button type="button" data-v="3">3 prints</button>
+    <button type="button" data-v="5">5 prints</button>
+  </div>
+  <label class="interruptor">
+    <span><b>Ler o texto das imagens</b><small>Pega o texto escrito na capa e em cada página do carrossel. Funciona sem internet.</small></span>
+    <input type="checkbox" id="chk-texto"><i></i>
+  </label>
   <label class="interruptor">
     <span><b>Modo turbo ⚡ (Groq)</b><small>Transcreve na internet em 1 a 2 segundos por vídeo, com mais precisão. Grátis, com uma chave sua.</small></span>
     <input type="checkbox" id="chk-turbo"><i></i>
