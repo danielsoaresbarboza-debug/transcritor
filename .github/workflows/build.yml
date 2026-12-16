@@ -3,6 +3,10 @@ name: Montar APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'desktop/**'
+      - '.github/workflows/desktop.yml'
+      - '.gitignore'
   workflow_dispatch:
 
 permissions:

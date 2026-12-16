@@ -646,6 +646,34 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** Lista os modelos que a chave do Groq pode usar. Responde em window.groqResposta. */
+        @JavascriptInterface
+        public void groqModelos(int id, String chave) {
+            new Thread(() -> {
+                int status = 0;
+                String corpo;
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL("https://api.groq.com/openai/v1/models").openConnection();
+                    c.setConnectTimeout(20000);
+                    c.setReadTimeout(30000);
+                    c.setRequestProperty("Authorization", "Bearer " + chave);
+                    status = c.getResponseCode();
+                    InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    ByteArrayOutputStream b = new ByteArrayOutputStream();
+                    if (in != null) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+                        in.close();
+                    }
+                    corpo = b.toString("UTF-8");
+                } catch (Exception e) {
+                    corpo = String.valueOf(e.getMessage());
+                }
+                js("window.groqResposta && window.groqResposta(" + id + "," + status + "," + JSONObject.quote(corpo) + ")");
+            }).start();
+        }
+
         @JavascriptInterface
         public void groq(int id, String wavBase64, String chave, String idioma) {
             new Thread(() -> {
