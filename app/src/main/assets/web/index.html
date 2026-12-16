@@ -63,6 +63,12 @@
     </button>
     <input type="file" id="in-arquivo" accept="video/*,audio/*" multiple hidden>
 
+    <button type="button" class="cartao arquivo-cta descobrir-cta" id="btn-headlines">
+      <span class="dica-ic"><svg viewBox="0 0 24 24"><path d="M5 5h14M5 10h10M5 15h14M5 20h8"/></svg></span>
+      <span><b>Banco de headlines</b><small>Só a headline da capa e a legenda, sem transcrever. Rápido, para achar os padrões dos virais.</small></span>
+      <svg class="seta-d" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+
     <button type="button" class="cartao arquivo-cta descobrir-cta" id="btn-descobrir">
       <span class="dica-ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg></span>
       <span><b>Descobrir referências gringas</b><small>Escolha o nicho e os países e veja os maiores perfis, já com os números.</small></span>
@@ -123,6 +129,46 @@
     <div id="desc-status" class="desc-status oculto"></div>
     <div id="desc-termos" class="etqs oculto"></div>
     <div id="lista-descobrir"></div>
+    <div class="respiro"></div>
+  </div>
+</section>
+
+<section id="v-headlines" class="tela">
+  <header class="topo">
+    <button class="icone" data-voltar type="button" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24"><path d="M5 5h14M5 10h10M5 15h14M5 20h8"/></svg></span><div><b>Banco de headlines</b><small id="hl-sub">Headline da capa + legenda, sem transcrever</small></div></div>
+    <span class="icone-vazio"></span>
+  </header>
+  <div class="rolagem">
+    <form class="cartao" id="form-hl" style="margin-top:6px" autocomplete="off">
+      <div class="campo"><span class="arroba">@</span><input id="in-hl" type="text" autocapitalize="none" spellcheck="false" placeholder="perfil do instagram" enterkeyhint="go"></div>
+      <div class="etqs" id="hl-atalhos"></div>
+      <div class="rotulo">Quantos posts</div>
+      <div class="segmentos" id="seg-hl-qtd">
+        <button type="button" data-q="30">30</button>
+        <button type="button" data-q="60">60</button>
+        <button type="button" data-q="999">Feed inteiro</button>
+      </div>
+      <div class="rotulo">Incluir</div>
+      <div class="segmentos" id="seg-hl-tipo">
+        <button type="button" data-t="video">Só vídeos</button>
+        <button type="button" data-t="tudo">Vídeos e carrosséis</button>
+      </div>
+      <button type="submit" class="primario" id="btn-hl" style="margin-top:16px"><span>Coletar headlines</span><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    </form>
+    <div id="hl-status" class="desc-status oculto"></div>
+    <div class="hl-barra">
+      <div class="segmentos" id="seg-hl-filtro">
+        <button type="button" data-f="todos">Todas</button>
+        <button type="button" data-f="fogo">🔥 Fora da curva</button>
+      </div>
+      <select id="sel-hl-perfil"></select>
+    </div>
+    <div class="acoes-sessao" id="hl-acoes">
+      <button class="secundario destaque" id="btn-hl-ia" type="button"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Enviar para IA</span></button>
+      <button class="secundario" id="btn-hl-copiar" type="button"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg><span>Copiar lista</span></button>
+    </div>
+    <div id="lista-hl"></div>
     <div class="respiro"></div>
   </div>
 </section>

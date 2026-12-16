@@ -71,7 +71,7 @@ window.voltar = () => {
   if (aberta) { fecharFolhas(); return true; }
   if (telaAtual === 'resultado') { if (!E.rodando) esquecerSessao(); ir(E.sessao && E.sessao.doHistorico ? 'inicio' : (E.videos.length ? 'videos' : 'inicio')); return true; }
   if (telaAtual === 'videos' && E.voltarPara === 'descobrir') { E.voltarPara = ''; ir('descobrir'); return true; }
-  if (telaAtual === 'videos' || telaAtual === 'extrator' || telaAtual === 'descobrir') { ir('inicio'); return true; }
+  if (telaAtual === 'videos' || telaAtual === 'extrator' || telaAtual === 'descobrir' || telaAtual === 'headlines') { ir('inicio'); return true; }
   return false;
 };
 $$('[data-voltar]').forEach((b) => b.addEventListener('click', () => window.voltar()));
@@ -983,8 +983,8 @@ async function atualizarUrls(v) {
 const ocrPend = new Map();
 let ocrSeq = 0;
 window.aoOcr = (id, texto) => { const f = ocrPend.get(id); if (f) { ocrPend.delete(id); f(texto || ''); } };
-async function lerTexto(blob) {
-  if (!pref.lerTexto || !A.ocr) return '';
+async function lerTexto(blob, forcar) {
+  if ((!pref.lerTexto && !forcar) || !A.ocr) return '';
   try {
     const b64 = await blobB64(blob);
     const t = await new Promise((ok) => {
@@ -1721,6 +1721,199 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
     $('#btn-procurar span').textContent = 'Procurar perfis';
     capPerfil = '';
   }
+});
+
+// ---------- banco de headlines: só a capa (headline) e a legenda, sem transcrever ----------
+const HLDB = (() => {
+  let p = null;
+  const abrir = () => p || (p = new Promise((ok, falha) => {
+    const r = indexedDB.open('headlines', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('capas', { keyPath: 'codigo' });
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => { p = null; falha(r.error); };
+  }));
+  const op = async (modo, fn) => {
+    const db = await abrir();
+    return new Promise((ok, falha) => {
+      const t = db.transaction('capas', modo);
+      const req = fn(t.objectStore('capas'));
+      t.oncomplete = () => ok(req ? req.result : undefined);
+      t.onerror = () => falha(t.error);
+    });
+  };
+  return { guardar: (r) => op('readwrite', (s) => s.put(r)), pegar: (c) => op('readonly', (s) => s.get(c)), apagar: (c) => op('readwrite', (s) => s.delete(c)) };
+})();
+let banco = ler('bancoHeadlines', {});
+let hlPref = Object.assign({ qtd: 30, tipo: 'video', filtro: 'todos', perfil: '' }, ler('hlPref', {}));
+let coletandoHl = false, pararHl = false;
+const salvarBanco = () => gravar('bancoHeadlines', banco);
+function pintarHlPref() {
+  $$('#seg-hl-qtd button').forEach((b) => b.classList.toggle('sel', +b.dataset.q === hlPref.qtd));
+  $$('#seg-hl-tipo button').forEach((b) => b.classList.toggle('sel', b.dataset.t === hlPref.tipo));
+  $$('#seg-hl-filtro button').forEach((b) => b.classList.toggle('sel', b.dataset.f === hlPref.filtro));
+  const perfis = [...new Set(Object.values(banco).map((x) => x.perfil))].sort();
+  $('#sel-hl-perfil').innerHTML = `<option value="">Todos os perfis (${perfis.length})</option>` + perfis.map((p) => `<option value="${esc(p)}" ${p === hlPref.perfil ? 'selected' : ''}>@${esc(p)}</option>`).join('');
+  const sug = [...new Set([...Object.keys(acomp), ...ler('historico', []).map((x) => x.perfil && x.perfil.nome).filter(Boolean)])].slice(0, 8);
+  $('#hl-atalhos').innerHTML = sug.map((n) => `<button type="button" class="etq sug" data-hlp="${esc(n)}">@${esc(n)}</button>`).join('');
+  $$('#hl-atalhos [data-hlp]').forEach((b) => (b.onclick = () => { $('#in-hl').value = b.dataset.hlp; A.toque(); }));
+}
+const salvarHlPref = () => gravar('hlPref', hlPref);
+$$('#seg-hl-qtd button').forEach((b) => b.addEventListener('click', () => { hlPref.qtd = +b.dataset.q; salvarHlPref(); pintarHlPref(); A.toque(); }));
+$$('#seg-hl-tipo button').forEach((b) => b.addEventListener('click', () => { hlPref.tipo = b.dataset.t; salvarHlPref(); pintarHlPref(); A.toque(); }));
+$$('#seg-hl-filtro button').forEach((b) => b.addEventListener('click', () => { hlPref.filtro = b.dataset.f; salvarHlPref(); pintarHlPref(); pintarBanco(); A.toque(); }));
+$('#sel-hl-perfil').addEventListener('change', (e) => { hlPref.perfil = e.target.value; salvarHlPref(); pintarBanco(); });
+$('#btn-headlines').addEventListener('click', () => { A.toque(); pintarHlPref(); pintarBanco(); ir('headlines'); });
+
+function listaBanco() {
+  return Object.values(banco)
+    .filter((x) => !hlPref.perfil || x.perfil === hlPref.perfil)
+    .filter((x) => hlPref.filtro !== 'fogo' || (x.desemp && x.desemp.x >= 2))
+    .sort((a, b) => ((b.desemp && b.desemp.x) || 0) - ((a.desemp && a.desemp.x) || 0) || (b.views || b.curtidas || 0) - (a.views || a.curtidas || 0));
+}
+const urlsHl = [];
+async function pintarBanco() {
+  const l = listaBanco();
+  $('#hl-sub').textContent = `${Object.keys(banco).length} headlines no banco`;
+  $('#hl-acoes').classList.toggle('oculto', !l.length);
+  urlsHl.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  $('#lista-hl').innerHTML = l.length ? l.slice(0, 300).map((x, i) => `
+    <button type="button" class="hl" data-hl="${esc(x.codigo)}">
+      <span class="num">${i + 1}</span>
+      <span class="sem" data-capa="${esc(x.codigo)}"></span>
+      <span style="flex:1;min-width:0"><b class="${x.headline ? '' : 'vazio'}">${esc(x.headline || '(sem texto na capa)')}</b>
+        <small>${[x.desemp ? `<span class="${x.desemp.x >= 2 ? 'fogo' : ''}">${x.desemp.x >= 2 ? '🔥 ' : ''}${fmtX(x.desemp.x)}</span>` : '', x.views ? fmtNum(x.views) + ' views' : x.curtidas ? fmtNum(x.curtidas) + ' curt.' : '', x.tipo === 'carrossel' ? 'carrossel' : 'vídeo', '@' + esc(x.perfil)].filter(Boolean).join(' · ')}</small>
+        ${x.legenda ? `<span class="leg">${esc(umaLinha(x.legenda).slice(0, 160))}</span>` : ''}</span>
+    </button>`).join('') : '<p class="nota-descobrir" style="margin-top:14px">Nenhuma headline ainda. Digite um @ e toque em Coletar.</p>';
+  $$('#lista-hl [data-hl]').forEach((b) => (b.onclick = () => {
+    const x = banco[b.dataset.hl];
+    if (x && x.headline) { A.copiar(x.headline); aviso('Headline copiada'); }
+  }));
+  for (const el of $$('#lista-hl [data-capa]').slice(0, 120)) {
+    try {
+      const r = await HLDB.pegar(el.dataset.capa);
+      if (r && r.blob && el.isConnected) { const u = URL.createObjectURL(r.blob); urlsHl.push(u); el.outerHTML = `<img src="${u}" alt="">`; }
+    } catch (e) {}
+  }
+}
+function statusHl(t, girando) {
+  const el = $('#hl-status');
+  el.classList.toggle('oculto', !t);
+  el.innerHTML = t ? `${girando ? '<span class="girando" style="position:static;width:16px;height:16px;border-width:2px;border-color:rgba(255,154,61,.3);border-top-color:var(--a1)"></span>' : ''}<span>${t}</span>` : '';
+}
+// capa pequena para o banco (economiza espaço)
+async function capaPequena(blob) {
+  try {
+    const b = await createImageBitmap(blob);
+    const esc2 = Math.min(1, 360 / b.width);
+    const c = document.createElement('canvas'); c.width = Math.round(b.width * esc2); c.height = Math.round(b.height * esc2);
+    c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); b.close && b.close();
+    return await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.75));
+  } catch (e) { return blob; }
+}
+$('#form-hl').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (coletandoHl) { pararHl = true; statusHl('Parando…', true); return; }
+  const nome = limparPerfil($('#in-hl').value);
+  if (!nome) { $('#in-hl').focus(); return aviso('Digite o @ do perfil'); }
+  if (!temCaptura()) return aviso('Só funciona no app');
+  if (!A.logado()) { depoisDoLogin = null; abrirFolha('f-login'); return; }
+  $('#in-hl').value = nome; $('#in-hl').blur();
+  coletandoHl = true; pararHl = false; A.toque(); A.manterTelaLigada(true);
+  $('#btn-hl span').textContent = 'Parar';
+  try {
+    statusHl(`Lendo o feed de @${esc(nome)}…`, true);
+    const todos = hlPref.qtd >= 999;
+    const r = await capturarPerfil(nome, todos ? 600 : hlPref.qtd + 6, false, {
+      tempo: todos ? 10 * 60000 : 90000, paciencia: todos ? 14 : 9,
+      parar: () => pararHl,
+      aoProgresso: (n) => statusHl(`Lendo o feed de @${esc(nome)}… ${n} posts`, true),
+    });
+    let lista = r.videos;
+    calcularDesempenho(lista);
+    if (hlPref.tipo === 'video') lista = lista.filter((v) => !ehCarr(v));
+    if (!todos) lista = lista.slice(0, hlPref.qtd);
+    let k = 0, comTexto = 0;
+    for (const v of lista) {
+      if (pararHl) break;
+      k++;
+      statusHl(`Lendo as capas · ${k} de ${lista.length}`, true);
+      const velho = banco[v.codigo];
+      let headline = velho && velho.headline;
+      if (headline == null || !(await HLDB.pegar(v.codigo))) {
+        try {
+          const blob = await baixarImagem(v.capa || v.thumb);
+          if (headline == null) headline = umaLinha(await lerTexto(blob, true));
+          await HLDB.guardar({ codigo: v.codigo, blob: await capaPequena(blob) });
+        } catch (e2) { if (headline == null) headline = ''; }
+      }
+      if (headline) comTexto++;
+      banco[v.codigo] = {
+        codigo: v.codigo, perfil: nome, tipo: ehCarr(v) ? 'carrossel' : 'video', headline: headline || '',
+        legenda: v.descricao || '', views: v.views || null, curtidas: v.curtidas ?? null, comentarios: v.comentarios ?? null,
+        desemp: v.desemp || null, data: v.data || null, duracao: v.duracao || null, em: Date.now(),
+      };
+      if (k % 5 === 0) salvarBanco();
+    }
+    salvarBanco();
+    hlPref.perfil = nome; salvarHlPref(); pintarHlPref();
+    statusHl(`${k} posts de @${esc(nome)} no banco · ${comTexto} com headline na capa.`, false);
+    pintarBanco();
+  } catch (e) {
+    if (e instanceof ErroLogin) { statusHl('', false); depoisDoLogin = null; abrirFolha('f-login'); }
+    else if (e instanceof ErroLimite) statusHl('O Instagram pediu uma pausa. O que já foi lido ficou no banco.', false);
+    else statusHl('Parou: ' + esc((e && e.message) || 'erro'), false);
+    salvarBanco(); pintarBanco();
+  } finally {
+    coletandoHl = false; A.manterTelaLigada(false);
+    $('#btn-hl span').textContent = 'Coletar headlines';
+  }
+});
+function mdHeadlines(l) {
+  const perfis = [...new Set(l.map((x) => '@' + x.perfil))];
+  const linhas = [`# Banco de headlines · ${perfis.join(', ')}`,
+    `${l.length} posts · ordenados por desempenho · ${new Date().toLocaleDateString('pt-BR')}`, '',
+    '> Para a IA: cada linha é um post do Instagram. "Headline" é o texto escrito na capa do vídeo (o gancho visual); "Desemp." é quantas vezes o post rendeu a mediana do perfil (🔥 = 2× ou mais). As imagens em capas/ são mosaicos das capas, numeradas como na tabela. Use para achar as fórmulas de headline que mais funcionam (estrutura, números, palavras, promessa, tamanho) e explique os padrões.', '',
+    '| # | Headline da capa | Desemp. | Views | Tipo | Perfil | Legenda (início) |', '|---|---|---|---|---|---|---|'];
+  const cel = (t) => String(t || '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
+  l.forEach((x, i) => linhas.push(`| ${i + 1} | ${cel(x.headline) || '-'} | ${x.desemp ? (x.desemp.x >= 2 ? '🔥 ' : '') + fmtX(x.desemp.x) : '-'} | ${x.views ? fmtNum(x.views) : '-'} | ${x.tipo === 'carrossel' ? 'carr.' : 'vídeo'} | @${cel(x.perfil)} | ${cel(x.legenda).slice(0, 110)} |`));
+  return linhas.join('\n');
+}
+$('#btn-hl-copiar').addEventListener('click', () => {
+  const l = listaBanco();
+  if (!l.length) return;
+  A.copiar(l.map((x, i) => `${i + 1}. ${x.headline || '(sem texto na capa)'}${x.desemp ? ` — ${x.desemp.x >= 2 ? '🔥 ' : ''}${fmtX(x.desemp.x)}` : ''} (@${x.perfil})`).join('\n'));
+  aviso(`${l.length} headlines copiadas`);
+});
+$('#btn-hl-ia').addEventListener('click', async () => {
+  const btn = $('#btn-hl-ia'), rot = $('#btn-hl-ia span');
+  const l = listaBanco().slice(0, 150);
+  if (!l.length || btn.disabled) return;
+  btn.disabled = true; A.toque();
+  try {
+    rot.textContent = 'Montando as capas…';
+    // mosaicos com as capas dos 36 primeiros (9 por imagem), numeradas como na tabela
+    const tiles = [];
+    for (let i = 0; i < Math.min(36, l.length); i++) {
+      const r = await HLDB.pegar(l[i].codigo);
+      if (r && r.blob) tiles.push({ blob: r.blob, rot: '#' + (i + 1) });
+    }
+    const mos = tiles.length ? await montarMosaicos(tiles, true) : [];
+    const imagens = mos.map((m, k) => ({ nome: `capas-${k + 1}.jpg`, blob: m.blob, tokens: TOK_IMG(m.w, m.h) }));
+    const md = mdHeadlines(l) + (imagens.length ? `\n\nImagens: ${imagens.map((m) => 'capas/' + m.nome).join(', ')} (capas dos ${tiles.length} primeiros)\n` : '');
+    const tokens = TOK_TEXTO(md) + imagens.reduce((a, m) => a + m.tokens, 0);
+    const base = `headlines-${hlPref.perfil || 'banco'}-${new Date().toISOString().slice(0, 10)}`;
+    const mdBlob = new Blob([md], { type: 'text/markdown' });
+    if (A.salvarEm) {
+      A.salvarEm(base, base + '.md', 'text/markdown', await blobB64(mdBlob));
+      for (const im of imagens) A.salvarEm(base + '/capas', im.nome, 'image/jpeg', await blobB64(im.blob));
+    }
+    const zip = await montarZip([{ nome: base + '.md', blob: mdBlob }, ...imagens.map((im) => ({ nome: 'capas/' + im.nome, blob: im.blob }))]);
+    if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = base + '.zip'; a.click(); }
+    aviso(`≈ ${fmtNum(tokens) || tokens} tokens · ${l.length} headlines · ${imagens.length} imagens`);
+  } catch (e) {
+    aviso('Não consegui montar: ' + ((e && e.message) || 'erro'));
+  } finally { btn.disabled = false; rot.textContent = 'Enviar para IA'; }
 });
 
 // ---------- modo investigação: lê o feed inteiro e ranqueia ----------
