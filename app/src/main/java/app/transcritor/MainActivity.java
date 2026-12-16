@@ -612,6 +612,40 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Pergunta de texto ao Groq (usado para sugerir perfis por nicho). Responde em window.groqResposta. */
+        @JavascriptInterface
+        public void groqChat(int id, String corpoJson, String chave) {
+            new Thread(() -> {
+                int status = 0;
+                String corpo;
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL("https://api.groq.com/openai/v1/chat/completions").openConnection();
+                    c.setDoOutput(true);
+                    c.setConnectTimeout(20000);
+                    c.setReadTimeout(90000);
+                    c.setRequestMethod("POST");
+                    c.setRequestProperty("Authorization", "Bearer " + chave);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    try (OutputStream out = c.getOutputStream()) {
+                        out.write(corpoJson.getBytes(StandardCharsets.UTF_8));
+                    }
+                    status = c.getResponseCode();
+                    InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    ByteArrayOutputStream b = new ByteArrayOutputStream();
+                    if (in != null) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+                        in.close();
+                    }
+                    corpo = b.toString("UTF-8");
+                } catch (Exception e) {
+                    corpo = String.valueOf(e.getMessage());
+                }
+                js("window.groqResposta && window.groqResposta(" + id + "," + status + "," + JSONObject.quote(corpo) + ")");
+            }).start();
+        }
+
         @JavascriptInterface
         public void groq(int id, String wavBase64, String chave, String idioma) {
             new Thread(() -> {

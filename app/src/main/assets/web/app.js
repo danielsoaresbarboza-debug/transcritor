@@ -70,7 +70,8 @@ window.voltar = () => {
   const aberta = $('.folha.on');
   if (aberta) { fecharFolhas(); return true; }
   if (telaAtual === 'resultado') { if (!E.rodando) esquecerSessao(); ir(E.sessao && E.sessao.doHistorico ? 'inicio' : (E.videos.length ? 'videos' : 'inicio')); return true; }
-  if (telaAtual === 'videos' || telaAtual === 'extrator') { ir('inicio'); return true; }
+  if (telaAtual === 'videos' && E.voltarPara === 'descobrir') { E.voltarPara = ''; ir('descobrir'); return true; }
+  if (telaAtual === 'videos' || telaAtual === 'extrator' || telaAtual === 'descobrir') { ir('inicio'); return true; }
   return false;
 };
 $$('[data-voltar]').forEach((b) => b.addEventListener('click', () => window.voltar()));
@@ -190,6 +191,7 @@ $('#form-busca').addEventListener('submit', (e) => {
   if (!nome) { $('#in-perfil').focus(); return aviso('Digite o @ do perfil'); }
   $('#in-perfil').value = nome;
   $('#in-perfil').blur();
+  E.voltarPara = '';
   buscar(nome);
 });
 
@@ -577,12 +579,13 @@ function pintarFicha() {
     <div class="etqs">${minhas.map((t) => `<button type="button" class="etq" data-tira="${esc(t)}">${esc(t)}<i>×</i></button>`).join('')}
       ${todas.map((t) => `<button type="button" class="etq sug" data-poe="${esc(t)}">+ ${esc(t)}</button>`).join('')}
       <button type="button" class="etq add" id="btn-etq">+ etiqueta</button></div>
-    <button type="button" class="acomp-btn ${acomp[p.nome.toLowerCase()] ? 'on' : ''}" id="btn-acomp">${acomp[p.nome.toLowerCase()] ? '★ Acompanhando toda semana' : '☆ Acompanhar este perfil'}</button>`;
+    <button type="button" class="acomp-btn ${acomp[p.nome.toLowerCase()] ? 'on' : ''}" id="btn-acomp">${acomp[p.nome.toLowerCase()] ? '★ Acompanhando toda semana' : '☆ Acompanhar este perfil'}</button><button type="button" class="ver-ig" id="btn-ver-perfil">Ver no Instagram ↗</button>`;
   el.classList.remove('oculto');
   const salvar = (lista) => { etiquetas[p.nome.toLowerCase()] = lista; gravar('etiquetas', etiquetas); f.etiquetas = lista; A.toque(); pintarFicha(); };
   $$('[data-tira]', el).forEach((b) => (b.onclick = () => salvar(minhas.filter((t) => t !== b.dataset.tira))));
   $$('[data-poe]', el).forEach((b) => (b.onclick = () => salvar([...minhas, b.dataset.poe])));
   $('#btn-acomp', el).onclick = alternarAcomp;
+  $('#btn-ver-perfil', el).onclick = () => { A.toque(); verNoInstagram(p.nome); };
   $('#btn-etq', el).onclick = () => {
     const b = $('#btn-etq', el);
     b.outerHTML = '<input class="etq-in" id="in-etq" placeholder="ex.: comunicação" enterkeyhint="done">';
@@ -1365,6 +1368,188 @@ function levarAoMotor() {
 $('#btn-pacote').addEventListener('click', exportarPacote);
 $('#btn-motor').addEventListener('click', levarAoMotor);
 
+// ---------- descobrir referências gringas ----------
+let descPref = ler('descPref', { regiao: 'ambos', min: 10000 });
+let descobrindo = false, pararDesc = false;
+let descAchados = ler('descUltimo', { nicho: '', lista: [] }).lista || [];
+const MODELOS_CHAT = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant'];
+function pintarDescPref() {
+  $$('#seg-regiao button').forEach((b) => b.classList.toggle('sel', b.dataset.r === descPref.regiao));
+  $$('#seg-tamanho button').forEach((b) => b.classList.toggle('sel', +b.dataset.t === descPref.min));
+  $('#nota-descobrir').textContent = pref.chave && A.groqChat ? ''
+    : 'Dica: com a chave do Groq (Ajustes › Modo turbo) a IA sugere os perfis por nicho. Sem ela, eu procuro só pela busca do Instagram, que funciona melhor com termos em inglês.';
+}
+$$('#seg-regiao button').forEach((b) => b.addEventListener('click', () => { descPref.regiao = b.dataset.r; gravar('descPref', descPref); pintarDescPref(); A.toque(); }));
+$$('#seg-tamanho button').forEach((b) => b.addEventListener('click', () => { descPref.min = +b.dataset.t; gravar('descPref', descPref); pintarDescPref(); pintarAchados(); A.toque(); }));
+$('#btn-descobrir').addEventListener('click', () => {
+  A.toque(); pintarDescPref();
+  const u = ler('descUltimo', null);
+  if (u && u.nicho && !$('#in-nicho').value) $('#in-nicho').value = u.nicho;
+  pintarAchados();
+  ir('descobrir');
+});
+async function groqChat(msgs) {
+  let ultimo = '';
+  for (const modelo of MODELOS_CHAT) {
+    const id = ++groqSeq;
+    const r = await new Promise((ok) => {
+      groqPend.set(id, ok);
+      A.groqChat(id, JSON.stringify({ model: modelo, messages: msgs, temperature: 0.3, response_format: { type: 'json_object' } }), pref.chave);
+    });
+    if (r.status === 401 || r.status === 403) throw new ErroChave();
+    if (r.status === 200) {
+      try { const j = JSON.parse(r.corpo); return JSON.parse(j.choices[0].message.content); } catch (e) { ultimo = 'resposta inválida'; }
+    } else ultimo = `erro ${r.status}`;
+  }
+  throw new Error('a IA não respondeu (' + ultimo + ')');
+}
+async function sugerirComIA(nicho, regiao) {
+  const onde = { eua: 'dos Estados Unidos', europa: 'da Europa (Reino Unido, Irlanda, Alemanha, França, Espanha, Itália, Holanda, países nórdicos…)', ambos: 'dos Estados Unidos e da Europa' }[regiao];
+  const pedido = `Nicho: "${nicho}". Liste 18 perfis REAIS e ATIVOS no Instagram, de criadores ou marcas ${onde}, que são referência nesse nicho e fazem Reels e carrosséis fortes. Prefira quem posta em inglês. Misture perfis grandes e médios. Não invente: se não tiver certeza do @ exato, deixe de fora.
+Responda só com JSON neste formato:
+{"termos":["3 a 5 termos de busca em inglês para esse nicho"],"perfis":[{"usuario":"nome de usuário sem @","pais":"país","motivo":"por que é referência, em português, até 15 palavras"}]}`;
+  return groqChat([
+    { role: 'system', content: 'Você conhece bem criadores de conteúdo e marcas internacionais no Instagram. Responde sempre em JSON válido.' },
+    { role: 'user', content: pedido },
+  ]);
+}
+const usuarioValido = (u) => /^[a-z0-9._]{2,30}$/.test(u);
+// abre o perfil na página escondida só para ler os números
+function espiarPerfil(nome) {
+  return exclusivo(async () => {
+    capPerfil = '';
+    A.igAbrir(`https://www.instagram.com/${nome}/`);
+    const t0 = Date.now();
+    let u = null;
+    while (Date.now() - t0 < 10000) {
+      await dormir(900);
+      A.igPedirEstado();
+      u = cap.usuarios.get(nome);
+      if (u && (u.seguidores != null || u.totalPosts != null)) break;
+      const err = Date.now() - t0 > 3500 ? erroDaPagina(cap.estado) : null;
+      if (err instanceof ErroLogin || err instanceof ErroLimite) throw err;
+      if (err) return null;
+    }
+    return u && (u.seguidores != null || u.bio || u.full_name) ? { ...u } : null;
+  });
+}
+// busca do Instagram por palavra-chave: junta os donos dos posts que aparecem
+function buscaInstagram(termo) {
+  return exclusivo(async () => {
+    capPerfil = '';
+    const antes = new Set(cap.midias.keys());
+    A.igAbrir(`https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(termo)}`);
+    for (let k = 0; k < 4; k++) { await dormir(1800); A.igPedirEstado(); if (k === 1) A.igRolar(); }
+    const err = erroDaPagina(cap.estado);
+    if (err instanceof ErroLogin || err instanceof ErroLimite) throw err;
+    const peso = new Map();
+    for (const [k, m] of cap.midias) {
+      if (antes.has(k) || !m.dono) continue;
+      const d = m.dono.toLowerCase();
+      peso.set(d, (peso.get(d) || 0) + 1 + (m.views ? Math.log10(m.views + 1) / 6 : 0) + (m.curtidas ? Math.log10(m.curtidas + 1) / 6 : 0));
+    }
+    return [...peso.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 8);
+  });
+}
+function statusDesc(t, girando) {
+  const el = $('#desc-status');
+  el.classList.toggle('oculto', !t);
+  el.innerHTML = t ? `${girando ? '<span class="girando" style="position:static;width:16px;height:16px;border-width:2px;border-color:rgba(255,154,61,.3);border-top-color:var(--a1)"></span>' : ''}<span>${t}</span>` : '';
+}
+function pintarAchados() {
+  const min = descPref.min || 0;
+  const ok = descAchados.filter((c) => c.info && !c.info.privado && (c.info.seguidores == null || c.info.seguidores >= min))
+    .sort((a, b) => (b.info.seguidores || 0) - (a.info.seguidores || 0));
+  const fora = descAchados.filter((c) => c.info && !ok.includes(c)).length;
+  $('#lista-descobrir').innerHTML = ok.map((c) => {
+    const u = c.info, k = c.usuario;
+    return `<div class="desc-perfil">
+      <div class="topo-p">${u.foto ? `<img src="${cdn(u.foto)}" alt="">` : '<span class="sem"></span>'}
+        <div><b>@${esc(k)}${u.verificado ? ' ✓' : ''}</b><small>${[u.full_name, u.seguidores != null ? fmtNum(u.seguidores) + ' seguidores' : '', u.totalPosts != null ? fmtNum(u.totalPosts) + ' posts' : '', c.pais].filter(Boolean).map(esc).join(' · ')}</small></div></div>
+      ${c.motivo ? `<div class="motivo">${esc(c.motivo)}</div>` : ''}
+      ${u.bio || u.categoria ? `<div class="bio">${esc([u.categoria, u.bio].filter(Boolean).join(' · '))}</div>` : ''}
+      <div class="acoes-p">
+        <button type="button" class="pri" data-analisar="${esc(k)}">Ver posts</button>
+        <button type="button" data-ig="${esc(k)}">Abrir Instagram</button>
+        <button type="button" data-seguir="${esc(k)}">${acomp[k] ? '★ Acompanhando' : '☆ Acompanhar'}</button>
+      </div></div>`;
+  }).join('') + (fora ? `<p class="nota-descobrir">${fora} perfil${fora > 1 ? 's' : ''} escondido${fora > 1 ? 's' : ''} por ser privado ou menor que o tamanho escolhido.</p>` : '');
+  $$('#lista-descobrir [data-analisar]').forEach((b) => (b.onclick = () => { A.toque(); E.voltarPara = 'descobrir'; $('#in-perfil').value = b.dataset.analisar; buscar(b.dataset.analisar); }));
+  $$('#lista-descobrir [data-ig]').forEach((b) => (b.onclick = () => { A.toque(); verNoInstagram(b.dataset.ig); }));
+  $$('#lista-descobrir [data-seguir]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.seguir;
+    if (acomp[k]) delete acomp[k];
+    else acomp[k] = { desde: Date.now(), visto: Date.now(), codigos: [], titulo: k };
+    gravar('acomp', acomp); A.toque(); pintarAcomp(); pintarAchados();
+  }));
+}
+function verNoInstagram(nome) {
+  if (!A.igAbrir) return A.abrirLink(`https://www.instagram.com/${nome}/`);
+  exclusivo(async () => { capPerfil = ''; A.igAbrir(`https://www.instagram.com/${nome}/`); A.igMostrar && A.igMostrar(true); });
+}
+$('#form-descobrir').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (descobrindo) { pararDesc = true; statusDesc('Parando…', true); return; }
+  const nicho = $('#in-nicho').value.trim();
+  if (!nicho) { $('#in-nicho').focus(); return aviso('Escreva o nicho'); }
+  if (!temCaptura()) return aviso('Só funciona no app');
+  if (!A.logado()) { depoisDoLogin = null; abrirFolha('f-login'); return; }
+  $('#in-nicho').blur();
+  descobrindo = true; pararDesc = false; A.toque(); A.manterTelaLigada(true);
+  $('#btn-procurar span').textContent = 'Parar';
+  descAchados = [];
+  pintarAchados();
+  $('#desc-termos').classList.add('oculto');
+  const candidatos = new Map();
+  try {
+    let termos = [];
+    if (pref.chave && A.groqChat) {
+      statusDesc('Pedindo sugestões à IA…', true);
+      try {
+        const r = await sugerirComIA(nicho, descPref.regiao);
+        termos = (r.termos || []).map((t) => String(t).trim()).filter(Boolean).slice(0, 5);
+        for (const p of r.perfis || []) {
+          const u = String(p.usuario || '').replace(/^@/, '').trim().toLowerCase();
+          if (usuarioValido(u) && !candidatos.has(u)) candidatos.set(u, { usuario: u, pais: p.pais || '', motivo: p.motivo || '' });
+        }
+      } catch (e2) {
+        aviso(e2 instanceof ErroChave ? 'A chave do Groq foi recusada. Vou só pela busca do Instagram.' : 'A IA não respondeu. Vou só pela busca do Instagram.');
+      }
+    }
+    if (!termos.length) termos = [nicho];
+    $('#desc-termos').innerHTML = termos.map((t) => `<span class="etq sug">${esc(t)}</span>`).join('');
+    $('#desc-termos').classList.remove('oculto');
+    for (const t of termos.slice(0, 2)) {
+      if (pararDesc) break;
+      statusDesc(`Buscando "${esc(t)}" no Instagram…`, true);
+      try {
+        for (const u of await buscaInstagram(t)) if (!candidatos.has(u)) candidatos.set(u, { usuario: u, pais: '', motivo: `Apareceu na busca do Instagram por "${t}"` });
+      } catch (e3) { if (e3 instanceof ErroLogin || e3 instanceof ErroLimite) throw e3; }
+    }
+    const lista = [...candidatos.values()].slice(0, 24);
+    let k = 0;
+    for (const c of lista) {
+      if (pararDesc) break;
+      k++;
+      statusDesc(`Conferindo @${esc(c.usuario)} · ${k} de ${lista.length}`, true);
+      const u = await espiarPerfil(c.usuario);
+      if (u) { c.info = u; descAchados.push(c); pintarAchados(); }
+      await dormir(1100);
+    }
+    const bons = descAchados.filter((c) => !c.info.privado && (c.info.seguidores == null || c.info.seguidores >= (descPref.min || 0))).length;
+    statusDesc(bons ? `${bons} perfis conferidos. Toque em "Ver posts" para analisar.` : 'Não achei perfis com esse filtro. Tente um termo em inglês ou outro tamanho.', false);
+    gravar('descUltimo', { nicho, lista: descAchados.map((c) => ({ ...c, info: { ...c.info } })) });
+  } catch (e) {
+    if (e instanceof ErroLogin) { statusDesc('', false); depoisDoLogin = null; abrirFolha('f-login'); }
+    else if (e instanceof ErroLimite) statusDesc('O Instagram pediu uma pausa. Os perfis já conferidos ficam aqui.', false);
+    else statusDesc('Parou: ' + esc((e && e.message) || 'erro'), false);
+  } finally {
+    descobrindo = false; A.manterTelaLigada(false);
+    $('#btn-procurar span').textContent = 'Procurar perfis';
+    capPerfil = '';
+  }
+});
+
 // ---------- modo investigação: lê o feed inteiro e ranqueia ----------
 let investigando = false, pararInvestigacao = false;
 $('#btn-investigar').addEventListener('click', async () => {
@@ -1415,6 +1600,13 @@ function marcarNovos(semAviso) {
   const a = acomp[p.nome.toLowerCase()];
   if (!a) { E.videos.forEach((v) => { v.novo = false; }); return; }
   calcularDesempenho(E.videos);
+  if (!a.codigos || !a.codigos.length) {
+    // primeira visita depois de marcar para acompanhar: vira a base de comparação
+    E.videos.forEach((v) => { v.novo = false; });
+    if (!semAviso) E.novidade = '<b>Acompanhando este perfil.</b> A partir de agora eu marco aqui o que for novo a cada visita.';
+    atualizarAcomp();
+    return;
+  }
   const conhecidos = new Set(a.codigos || []);
   const maisAntigoConhecido = Math.min(...E.videos.filter((v) => conhecidos.has(v.codigo) && v.data).map((v) => v.data), Infinity);
   const novos = E.videos.filter((v) => !conhecidos.has(v.codigo) && (!v.data || maisAntigoConhecido === Infinity || v.data > maisAntigoConhecido));

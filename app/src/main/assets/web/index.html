@@ -63,6 +63,12 @@
     </button>
     <input type="file" id="in-arquivo" accept="video/*,audio/*" multiple hidden>
 
+    <button type="button" class="cartao arquivo-cta descobrir-cta" id="btn-descobrir">
+      <span class="dica-ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg></span>
+      <span><b>Descobrir referências gringas</b><small>Diga o nicho e veja perfis dos EUA e da Europa, já com os números.</small></span>
+      <svg class="seta-d" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+
     <button type="button" class="cartao arquivo-cta" id="btn-extrator">
       <span class="dica-ic"><svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span>
       <span><b>Só extrair o áudio</b><small>Escolha vídeos e receba só o áudio, leve e pronto para transcrever.</small></span>
@@ -87,6 +93,38 @@
 </section>
 
 <!-- ============ EXTRATOR DE ÁUDIO ============ -->
+<section id="v-descobrir" class="tela">
+  <header class="topo">
+    <button class="icone" data-voltar type="button" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg></span><div><b>Descobrir referências</b><small>Perfis de fora, conferidos no Instagram</small></div></div>
+    <span class="icone-vazio"></span>
+  </header>
+  <div class="rolagem">
+    <form class="cartao" id="form-descobrir" style="margin-top:6px" autocomplete="off">
+      <div class="rotulo" style="margin-top:2px">Nicho</div>
+      <div class="campo"><input id="in-nicho" type="text" placeholder="ex.: branding, oratória, IA para criadores" enterkeyhint="search"></div>
+      <div class="rotulo">De onde</div>
+      <div class="segmentos" id="seg-regiao">
+        <button type="button" data-r="eua">EUA</button>
+        <button type="button" data-r="europa">Europa</button>
+        <button type="button" data-r="ambos">Os dois</button>
+      </div>
+      <div class="rotulo">Tamanho</div>
+      <div class="segmentos" id="seg-tamanho">
+        <button type="button" data-t="0">Qualquer</button>
+        <button type="button" data-t="10000">10 mil+</button>
+        <button type="button" data-t="100000">100 mil+</button>
+      </div>
+      <button type="submit" class="primario" id="btn-procurar" style="margin-top:16px"><span>Procurar perfis</span><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
+      <p class="nota-descobrir" id="nota-descobrir"></p>
+    </form>
+    <div id="desc-status" class="desc-status oculto"></div>
+    <div id="desc-termos" class="etqs oculto"></div>
+    <div id="lista-descobrir"></div>
+    <div class="respiro"></div>
+  </div>
+</section>
+
 <section id="v-extrator" class="tela">
   <header class="topo">
     <button class="icone" data-voltar type="button" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>

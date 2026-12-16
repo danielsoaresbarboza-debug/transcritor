@@ -286,3 +286,22 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .vid .novo{position:absolute;left:6px;top:8px;z-index:2;font-size:10.5px;font-weight:800;padding:4px 7px;border-radius:8px;background:var(--grad);color:#fff}
 .recente.vencido{border-color:rgba(255,154,61,.45)}
 .aviso-cartao.novidade{border-color:rgba(255,154,61,.4)}
+
+/* v1.0.15: descobrir referências */
+.descobrir-cta{border-color:rgba(255,154,61,.35)}
+.nota-descobrir{font-size:12.5px;color:var(--mudo);margin:10px 2px 0;line-height:1.4}
+.nota-descobrir:empty{display:none}
+.desc-status{font-size:13.5px;color:var(--mudo);margin:14px 2px 8px;display:flex;gap:8px;align-items:center}
+#desc-termos{margin:0 0 10px}
+.desc-perfil{background:rgba(23,23,29,.78);border:1px solid var(--borda);border-radius:18px;padding:12px;margin-bottom:10px;animation:surge .35s both}
+.desc-perfil .topo-p{display:flex;gap:12px;align-items:center}
+.desc-perfil .topo-p img,.desc-perfil .topo-p .sem{width:52px;height:52px;border-radius:50%;object-fit:cover;flex:none;background:var(--sup2)}
+.desc-perfil .topo-p b{display:block;font-size:15px}
+.desc-perfil .topo-p small{display:block;font-size:12.5px;color:var(--mudo);margin-top:2px}
+.desc-perfil .motivo{font-size:13px;margin-top:8px;line-height:1.4}
+.desc-perfil .bio{font-size:12.5px;color:var(--mudo);margin-top:6px;line-height:1.4;max-height:4.2em;overflow:hidden;white-space:pre-wrap}
+.desc-perfil .acoes-p{display:flex;gap:8px;margin-top:10px}
+.desc-perfil .acoes-p button{flex:1;height:40px;border-radius:12px;font-size:13px;font-weight:700;background:var(--sup2);border:1px solid var(--borda)}
+.desc-perfil .acoes-p .pri{background:var(--grad);color:#fff;border:0}
+.desc-perfil.fraco{opacity:.55}
+.ver-ig{margin-top:10px;margin-left:14px;font-size:13px;font-weight:700;color:var(--mudo);padding:6px 2px}
