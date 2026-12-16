@@ -164,8 +164,17 @@
       </div>
       <select id="sel-hl-perfil"></select>
     </div>
+    <div class="hl-barra" id="hl-mos-barra">
+      <span class="nota-descobrir" style="margin:0">Mosaicos:</span>
+      <div class="segmentos" id="seg-hl-mos">
+        <button type="button" data-m="3x3">3×3</button>
+        <button type="button" data-m="4x4">4×4</button>
+        <button type="button" data-m="5x4">5×4</button>
+      </div>
+    </div>
+    <div id="hl-qualidade"></div>
     <div class="acoes-sessao" id="hl-acoes">
-      <button class="secundario destaque" id="btn-hl-ia" type="button"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Enviar para IA</span></button>
+      <button class="secundario destaque" id="btn-hl-ia" type="button"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Exportar pacote</span></button>
       <button class="secundario" id="btn-hl-copiar" type="button"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg><span>Copiar lista</span></button>
     </div>
     <div id="lista-hl"></div>
@@ -341,6 +350,7 @@
 <div class="aviso" id="aviso"></div>
 
 <script src="webm-muxer.js"></script>
+<script src="analise.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

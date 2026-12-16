@@ -256,6 +256,23 @@ const assinc = {
     const r = await groqHttp('https://api.groq.com/openai/v1/models', { headers: { Authorization: 'Bearer ' + chave } });
     jsApp(`window.groqResposta && window.groqResposta(${+id},${r.status},${q(r.corpo)})`);
   },
+  ocrBlocos: async (id, b64) => {
+    let saida = {};
+    try {
+      const w = await leitor();
+      const r = await w.recognize(Buffer.from(b64, 'base64'), {}, { text: true, blocks: true });
+      const d = (r && r.data) || {};
+      const linhas = [];
+      (d.blocks || []).forEach((b, bi) => (b.paragraphs || []).forEach((p) => (p.lines || []).forEach((l) => {
+        const bb = l.bbox || {};
+        linhas.push({ texto: String(l.text || '').trim(), bloco: bi, x: bb.x0, y: bb.y0, w: (bb.x1 - bb.x0), h: (bb.y1 - bb.y0), conf: typeof l.confidence === 'number' ? l.confidence / 100 : undefined });
+      })));
+      let largura = null, altura = null;
+      try { const img = require('electron').nativeImage.createFromBuffer(Buffer.from(b64, 'base64')).getSize(); largura = img.width; altura = img.height; } catch (e) {}
+      saida = { largura, altura, motor: 'tesseract', linhas: linhas.filter((l) => l.texto) };
+    } catch (e) { saida = { erro: String(e && e.message) }; }
+    jsApp(`window.aoOcrBlocos && window.aoOcrBlocos(${+id},${q(JSON.stringify(saida))})`);
+  },
   ocr: async (id, b64) => {
     let texto = '';
     try { const w = await leitor(); const r = await w.recognize(Buffer.from(b64, 'base64')); texto = (r && r.data && r.data.text) || ''; } catch (e) {}

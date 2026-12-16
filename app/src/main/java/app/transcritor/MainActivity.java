@@ -939,6 +939,49 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** OCR com estrutura: blocos e linhas com posição, altura e confiança (para separar headline de outros textos). */
+        @JavascriptInterface
+        public void ocrBlocos(int id, String base64) {
+            new Thread(() -> {
+                String saida = "{}";
+                try {
+                    byte[] d = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+                    Bitmap bm = BitmapFactory.decodeByteArray(d, 0, d.length);
+                    if (bm != null) {
+                        Text t = Tasks.await(leitor().process(InputImage.fromBitmap(bm, 0)), 20, TimeUnit.SECONDS);
+                        JSONObject o = new JSONObject();
+                        o.put("largura", bm.getWidth());
+                        o.put("altura", bm.getHeight());
+                        o.put("motor", "mlkit-latin");
+                        org.json.JSONArray linhas = new org.json.JSONArray();
+                        int bi = 0;
+                        for (Text.TextBlock b : t.getTextBlocks()) {
+                            for (Text.Line l : b.getLines()) {
+                                android.graphics.Rect r = l.getBoundingBox();
+                                JSONObject j = new JSONObject();
+                                j.put("texto", l.getText());
+                                j.put("bloco", bi);
+                                if (r != null) { j.put("x", r.left); j.put("y", r.top); j.put("w", r.width()); j.put("h", r.height()); }
+                                try {
+                                    Object c = l.getClass().getMethod("getConfidence").invoke(l);
+                                    if (c instanceof Float) j.put("conf", (double) (Float) c);
+                                } catch (Throwable ignored) {
+                                }
+                                linhas.put(j);
+                            }
+                            bi++;
+                        }
+                        o.put("linhas", linhas);
+                        saida = o.toString();
+                        bm.recycle();
+                    }
+                } catch (Throwable e) {
+                    try { saida = new JSONObject().put("erro", String.valueOf(e.getMessage())).toString(); } catch (Exception ignored) { }
+                }
+                js("window.aoOcrBlocos && window.aoOcrBlocos(" + id + "," + JSONObject.quote(saida) + ")");
+            }).start();
+        }
+
         /** Grava um arquivo numa subpasta de Downloads/Transcritor (ex.: perfil-data/imagens). */
         @JavascriptInterface
         public boolean salvarEm(String subpasta, String nome, String mime, String base64) {

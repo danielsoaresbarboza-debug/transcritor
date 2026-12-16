@@ -1,0 +1,318 @@
+'use strict';
+// ============================================================
+// Transcritor · análise (funções puras, testáveis fora do app)
+// - separa a headline da capa de outros textos (OCR com posição e tamanho)
+// - desempenho relativo com fórmula documentada
+// - categorias de headline por regras (camada analítica, separada do dado original)
+// - relatório de qualidade e exportações (JSON, CSV, Markdown)
+// ============================================================
+(function (raiz) {
+  const umaLinha = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ').trim();
+  const palavras = (t) => umaLinha(t).split(' ').filter((w) => /[\p{L}\p{N}]/u.test(w));
+  const mediana = (xs) => {
+    const a = xs.filter((x) => typeof x === 'number' && x > 0).sort((p, q) => p - q);
+    if (!a.length) return null;
+    const m = a.length >> 1;
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  };
+  // palavras que, no fim de um texto, indicam frase cortada (fragmento)
+  const CONECTIVOS = new Set(['a', 'o', 'as', 'os', 'de', 'da', 'do', 'das', 'dos', 'e', 'que', 'não', 'nao', 'em', 'no', 'na', 'um', 'uma', 'com', 'pra', 'para', 'por', 'se', 'mas', 'quando', 'como', 'é', 'the', 'to', 'of', 'and', 'a', 'an', 'is', 'in', 'for', 'with', 'that', 'your', 'you', 'my', 'le', 'la', 'les', 'des', 'du', 'et', 'der', 'die', 'das', 'und', 'el', 'los', 'y']);
+
+  // ---------- 1. separar a headline dos outros textos da capa ----------
+  // ocr: { largura, altura, linhas: [{ texto, x, y, w, h, conf, bloco }] }
+  // fonte: 'ocr_capa' | 'ocr_pagina1' | 'ocr_frame'
+  function classificarTextoCapa(ocr, fonte) {
+    const vazio = (status, motivo) => ({
+      headline: { raw: null, clean: null, fonte: fonte || null, confianca: null, status, motivo, timestamp: null },
+      secundario: [], linhasOcr: [],
+    });
+    if (!ocr || ocr.erro) return vazio('falhou', ocr && ocr.erro ? 'erro no OCR: ' + ocr.erro : 'OCR indisponível');
+    const H = ocr.altura || 0, W = ocr.largura || 0;
+    const linhas = (ocr.linhas || [])
+      .map((l) => ({ ...l, texto: umaLinha(l.texto) }))
+      .filter((l) => l.texto.replace(/[^\p{L}\p{N}]/gu, '').length >= 2);
+    if (!linhas.length) return vazio('ausente', 'nenhum texto legível na imagem');
+    const temGeo = H > 0 && linhas.every((l) => typeof l.h === 'number' && l.h > 0 && typeof l.y === 'number');
+    const ehId = (t) => /^@[\w.]+$/.test(t) || /^(www\.|https?:)/i.test(t) || /\.(com|br|io)\b/i.test(t);
+    const linhasOcr = linhas.map((l) => ({ texto: l.texto, x: l.x, y: l.y, w: l.w, h: l.h, conf: l.conf ?? null }));
+    if (!temGeo) {
+      const raw = linhas.map((l) => l.texto).join('\n');
+      return {
+        headline: { raw, clean: umaLinha(raw), fonte: fonte || null, confianca: confMedia(linhas), status: 'revisao', motivo: 'OCR sem posição/tamanho do texto: não dá para separar headline de outros textos', timestamp: null },
+        secundario: [], linhasOcr,
+      };
+    }
+    const cand = linhas.filter((l) => !ehId(l.texto));
+    const secundario = linhas.filter((l) => ehId(l.texto)).map((l) => ({ texto: l.texto, tipo: 'identificacao', conf: l.conf ?? null }));
+    if (!cand.length) return { ...vazio('ausente', 'só há @ ou links na imagem'), secundario, linhasOcr };
+    // grupo principal: as linhas de letra maior, vizinhas da maior de todas
+    const hmax = Math.max(...cand.map((l) => l.h));
+    const grandes = cand.filter((l) => l.h >= hmax * 0.72).sort((a, b) => a.y - b.y);
+    const ref = grandes.find((l) => l.h === hmax);
+    const grupo = [ref];
+    const vizinha = (a, b) => Math.abs((b.y) - (a.y + a.h)) <= hmax * 1.6 || Math.abs(a.y - (b.y + b.h)) <= hmax * 1.6;
+    let mudou = true;
+    while (mudou) {
+      mudou = false;
+      for (const l of grandes) if (!grupo.includes(l) && grupo.some((g) => vizinha(g, l))) { grupo.push(l); mudou = true; }
+    }
+    grupo.sort((a, b) => a.y - b.y || a.x - b.x);
+    const outros = cand.filter((l) => !grupo.includes(l));
+    const raw = grupo.map((l) => l.texto).join('\n');
+    const clean = limparHeadline(raw);
+    const nPal = palavras(clean).length;
+    const rel = hmax / H;
+    const cy = (Math.min(...grupo.map((l) => l.y)) + Math.max(...grupo.map((l) => l.y + l.h))) / 2 / H;
+    const conf = confMedia(grupo);
+    const ultima = (palavras(clean).pop() || '').toLowerCase().replace(/[^\p{L}]/gu, '');
+    // texto pequeno, curto e na parte de baixo, sem nada maior: parece legenda da fala (subtítulo), não headline
+    const pareceLegendaFala = rel < 0.038 && nPal <= 8 && cy > 0.55 && grupo.length <= 2;
+    const fragmento = CONECTIVOS.has(ultima) && !/[.!?:…]$/.test(clean);
+    let status, motivo = null;
+    if (pareceLegendaFala) { status = 'revisao'; motivo = 'texto pequeno na parte de baixo: pode ser legenda da fala, não headline'; }
+    else if (conf != null && conf < 0.5) { status = 'revisao'; motivo = 'confiança baixa do OCR'; }
+    else if (nPal < 3) { status = 'parcial'; motivo = 'headline muito curta (menos de 3 palavras)'; }
+    else if (fragmento) { status = 'parcial'; motivo = `termina em "${ultima}": parece frase cortada`; }
+    else if (conf != null && conf < 0.75) { status = 'parcial'; motivo = 'confiança média do OCR'; }
+    else status = 'completa';
+    for (const l of outros) {
+      const lrel = l.h / H, lcy = (l.y + l.h / 2) / H;
+      const tipo = lrel < 0.038 && lcy > 0.55 && palavras(l.texto).length <= 10 ? 'legenda_fala_provavel' : 'texto_secundario';
+      secundario.push({ texto: l.texto, tipo, conf: l.conf ?? null });
+    }
+    return {
+      headline: { raw, clean, fonte: fonte || null, confianca: conf == null ? null : Math.round(conf * 100) / 100, status, motivo, timestamp: null, nLinhas: grupo.length, tamanhoRelativo: Math.round(rel * 1000) / 1000, posicaoVertical: Math.round(cy * 100) / 100, largura: W, altura: H },
+      secundario, linhasOcr,
+    };
+  }
+  function confMedia(ls) {
+    const cs = ls.map((l) => l.conf).filter((c) => typeof c === 'number');
+    return cs.length ? cs.reduce((a, b) => a + b, 0) / cs.length : null;
+  }
+  // normaliza espaços e quebras sem "corrigir" palavras (a versão original fica em raw)
+  function limparHeadline(raw) {
+    return umaLinha(String(raw || '').replace(/\s*\n\s*/g, ' '))
+      .replace(/\s+([,.!?;:…])/g, '$1')
+      .replace(/([(“])\s+/g, '$1');
+  }
+
+  // ---------- 1b. ajuste pelo perfil: o mesmo estilo de texto curto em muitas capas é legenda da fala ----------
+  // (ex.: capas que são quadros do vídeo com a legenda amarela da fala sempre no mesmo lugar)
+  function reclassificarPorPerfil(regs) {
+    const porPerfil = {};
+    regs.forEach((r) => { (porPerfil[r.perfil] = porPerfil[r.perfil] || []).push(r); });
+    let marcados = 0;
+    for (const lista of Object.values(porPerfil)) {
+      const comGeo = lista.filter((r) => r.headline && r.headline.raw && r.headline.tamanhoRelativo && r.headline.posicaoVertical != null);
+      if (comGeo.length < 8) continue;
+      const curtos = comGeo.filter((r) => (r.headline.nLinhas || 1) <= 2 && palavras(r.headline.clean).length <= 8);
+      if (curtos.length / comGeo.length < 0.5) continue;
+      const mRel = mediana(curtos.map((r) => r.headline.tamanhoRelativo));
+      const mCy = mediana(curtos.map((r) => r.headline.posicaoVertical));
+      const pct = Math.round((curtos.length / comGeo.length) * 100);
+      for (const r of curtos) {
+        const h = r.headline;
+        if (Math.abs(h.tamanhoRelativo - mRel) <= mRel * 0.35 && Math.abs(h.posicaoVertical - mCy) <= 0.15) {
+          h.provavelLegendaFala = true;
+          if (h.status !== 'ausente' && h.status !== 'falhou') {
+            h.status = 'revisao';
+            h.motivo = `provável legenda da fala: ${pct}% das capas deste perfil têm texto curto no mesmo tamanho e posição (quadro do vídeo, não headline desenhada)`;
+            marcados++;
+          }
+        }
+      }
+    }
+    return marcados;
+  }
+
+  // ---------- 2. desempenho relativo (fórmula documentada) ----------
+  const FORMULA = 'desempenho = métrica do post ÷ mediana dessa métrica entre os posts do mesmo perfil e do mesmo grupo coletados juntos (vídeos: views se ao menos 3 vídeos têm views, senão curtidas; carrosséis: curtidas dos carrosséis se houver ao menos 3, senão curtidas de todos os posts). Posts sem a métrica ficam sem desempenho (não contam como zero) e não entram na mediana.';
+  function calcularDesempenho(lista) {
+    const ehC = (v) => v.tipo === 'carrossel';
+    const vids = lista.filter((v) => !ehC(v)), carrs = lista.filter(ehC);
+    const comViews = vids.filter((v) => v.views > 0);
+    const usarViews = comViews.length >= 3;
+    const baseV = usarViews ? 'views' : 'curtidas';
+    const medV = mediana(vids.map((v) => (usarViews ? v.views : v.curtidas)));
+    const nV = vids.filter((v) => (usarViews ? v.views : v.curtidas) > 0).length;
+    const carrComCurt = carrs.filter((v) => v.curtidas > 0);
+    const medC = carrComCurt.length >= 3 ? mediana(carrs.map((v) => v.curtidas)) : mediana(lista.map((v) => v.curtidas));
+    const nC = carrComCurt.length >= 3 ? carrComCurt.length : lista.filter((v) => v.curtidas > 0).length;
+    const grupoC = carrComCurt.length >= 3 ? 'carrosséis do perfil' : 'todos os posts do perfil';
+    for (const v of lista) {
+      let val = null, med = null, base = null, n = null, grupo = null;
+      if (!ehC(v)) { val = usarViews ? v.views : v.curtidas; med = medV; base = baseV; n = nV; grupo = 'vídeos do perfil'; }
+      else { val = v.curtidas; med = medC; base = 'curtidas'; n = nC; grupo = grupoC; }
+      v.desemp = val > 0 && med ? { x: Math.round((val / med) * 10) / 10, base, valor: val, mediana: Math.round(med * 10) / 10, n, grupo, calculadoEm: new Date().toISOString() } : null;
+    }
+    return { medViews: usarViews ? medV : null, medCurtV: usarViews ? mediana(vids.map((v) => v.curtidas)) : medV, medCurtC: medC, formula: FORMULA };
+  }
+
+  // ---------- 3. categorias de headline (regras; não é o dado original) ----------
+  const REGRAS = [
+    ['lista_numerada', /^\s*(top\s*)?\d+\s+[\p{L}]/iu],
+    ['curiosidade', /\b(ningu[ée]m|segredo|voc[êe] n[ãa]o sabia|por tr[áa]s|o que acontece|nobody|secret|you didn'?t know|what happens)\b/iu],
+    ['alerta', /\b(pare de|cuidado|nunca|evite|n[ãa]o fa[çc]a|aten[çc][ãa]o|perigo|stop|never|avoid|warning|don'?t)\b/iu],
+    ['contraste', /(\bvs\.?\b|\bversus\b|\bmas\b|\benquanto\b|\bem vez de\b|\bao inv[ée]s\b|\bbut\b|\binstead\b|\bwhile\b)/iu],
+    ['historia', /(\b(19|20)\d{2}\b|\bhist[óo]ria\b|\baconteceu\b|\bquando (ele|ela|eu)\b|\bthe day\b|\bstory\b)/iu],
+    ['erro_comum', /\b(erro|erros|errado|erram|errando|mistake|mistakes|wrong)\b/iu],
+    ['descoberta', /\b(descobri|descobriu|percebi|entendi|entendeu|aprendi|found out|realized|discovered|learned)\b/iu],
+    ['pergunta', /(\?|^\s*(por que|porque|como|o que|qual|quem|quanto|why|how|what|who|which)\b)/iu],
+    ['mecanismo', /\b(como funciona|o motivo|a raz[ãa]o|por que (isso|o|a)|explica|how .* works|the reason)\b/iu],
+    ['comportamento', /\b(pessoas que|quem |gente que|psicologia|comportamento|people who|psychology)\b/iu],
+    ['opiniao', /\b(eu acho|minha opini[ãa]o|opini[ãa]o impopular|sendo sincer|unpopular opinion|i think|honestly)\b/iu],
+    ['comparacao', /(\bvs\.?\b|\bversus\b|\bmelhor que\b|\bpior que\b|\bbetter than\b|\bworse than\b|\bcompared\b)/iu],
+    ['antes_depois', /\b(antes|depois|before|after)\b/iu],
+    ['promessa_aprendizado', /\b(aprenda|como fazer|passo a passo|guia|tutorial|dica|dicas|how to|learn|tips)\b/iu],
+    ['quebra_expectativa', /\b(na verdade|ao contr[áa]rio|n[ãa]o [ée] o que|parece|actually|not what|turns out)\b/iu],
+  ];
+  function categoriasHeadline(texto) {
+    const t = umaLinha(texto);
+    if (!t) return null;
+    const lista = REGRAS.filter(([, re]) => re.test(t)).map(([nome]) => nome);
+    const ps = palavras(t);
+    const caps = ps.filter((w) => w.length >= 3 && w === w.toUpperCase() && /\p{Lu}/u.test(w));
+    return {
+      fonte: 'regras_v1',
+      lista,
+      tracos: {
+        palavras: ps.length, caracteres: t.length,
+        temNumero: /\d/.test(t), pergunta: /\?/.test(t),
+        enfaseMaiusculas: caps.length > 0 && caps.length < ps.length ? caps : [],
+        tudoMaiusculo: ps.length > 0 && caps.length === ps.length,
+        nomeProprio: /(?:^|\s)\S+\s+([A-ZÁÉÍÓÚÂÊÔÃÕ][a-záéíóúâêôãõç]{2,})/.test(t),
+      },
+    };
+  }
+
+  // ---------- 4. registro v2 e migração dos dados antigos ----------
+  function migrarRegistro(r) {
+    if (!r || r.v === 2) return r;
+    const h = r.headline || '';
+    return {
+      v: 2, codigo: r.codigo, perfil: r.perfil, tipo: r.tipo || 'video',
+      link: `https://www.instagram.com/${r.tipo === 'carrossel' ? 'p' : 'reel'}/${r.codigo}/`,
+      publicado: r.data ? new Date(r.data * 1000).toISOString() : null,
+      coletadoEm: r.em ? new Date(r.em).toISOString() : null, duracao: r.duracao || null,
+      headline: { raw: h || null, clean: h || null, fonte: 'ocr_capa_v1', confianca: null, status: h ? 'revisao' : 'ausente', motivo: 'coletado na versão antiga, que juntava todos os textos da capa', timestamp: null },
+      secundario: [],
+      legenda: { texto: r.legenda || '', status: r.legenda ? 'completa' : 'vazia', fonte: 'dados_do_instagram' },
+      capa: { status: 'desconhecido', origem: null, erro: null },
+      metricas: { views: r.views ?? null, curtidas: r.curtidas ?? null, comentarios: r.comentarios ?? null, compartilhamentos: null, salvamentos: null },
+      desemp: r.desemp || null,
+      categorias: categoriasHeadline(h),
+      avisos: ['migrado da versão antiga do banco'],
+    };
+  }
+
+  // ---------- 5. qualidade ----------
+  function relatorioQualidade(regs, extra) {
+    const n = regs.length;
+    const conta = (f) => regs.filter(f).length;
+    const pct = (k) => (n ? Math.round((k / n) * 1000) / 10 : 0);
+    const st = (s) => conta((r) => r.headline && r.headline.status === s);
+    const codigos = regs.map((r) => r.codigo);
+    const dup = codigos.filter((c, i) => codigos.indexOf(c) !== i);
+    const ind = {
+      posts_encontrados: (extra && extra.encontrados) ?? n,
+      posts_processados: n,
+      headlines_completas: st('completa'),
+      headlines_parciais: st('parcial'),
+      headlines_revisao: st('revisao'),
+      headlines_ausentes: st('ausente'),
+      headlines_falha_ocr: st('falhou'),
+      headlines_curtas: conta((r) => r.headline && r.headline.clean && palavras(r.headline.clean).length < 3),
+      legendas_completas: conta((r) => r.legenda && r.legenda.status === 'completa'),
+      legendas_vazias_no_post: conta((r) => r.legenda && r.legenda.status === 'vazia'),
+      legendas_indisponiveis: conta((r) => !r.legenda || r.legenda.status === 'indisponivel'),
+      capas_disponiveis: conta((r) => r.capa && r.capa.status === 'ok'),
+      capas_faltando: conta((r) => !r.capa || r.capa.status !== 'ok'),
+      transcricoes_disponiveis: conta((r) => r.transcricao && r.transcricao.status === 'disponivel'),
+      com_views: conta((r) => r.metricas && r.metricas.views > 0),
+      com_curtidas: conta((r) => r.metricas && r.metricas.curtidas > 0),
+      sem_desempenho: conta((r) => !r.desemp),
+      sem_link: conta((r) => !r.link),
+      duplicados: dup.length,
+      posts_com_erros: conta((r) => (r.erros || []).length > 0),
+    };
+    const cobertura = {
+      headline_completa_pct: pct(ind.headlines_completas), headline_qualquer_pct: pct(n - ind.headlines_ausentes - ind.headlines_falha_ocr),
+      legenda_pct: pct(ind.legendas_completas), capa_pct: pct(ind.capas_disponiveis), views_pct: pct(ind.com_views), curtidas_pct: pct(ind.com_curtidas),
+    };
+    const motivosCapa = {};
+    regs.forEach((r) => { if (r.capa && r.capa.status !== 'ok') { const m = r.capa.erro || r.capa.status || 'desconhecido'; motivosCapa[m] = (motivosCapa[m] || 0) + 1; } });
+    const avisos = [];
+    if (ind.capas_faltando) avisos.push(`${ind.capas_faltando} posts sem capa salva (motivos: ${Object.entries(motivosCapa).map(([k, v]) => `${k}: ${v}`).join('; ')})`);
+    if (ind.headlines_revisao) avisos.push(`${ind.headlines_revisao} headlines precisam de revisão (podem ser legenda da fala ou OCR com baixa confiança)`);
+    if (n && ind.com_views === 0) avisos.push('nenhum post com views: o desempenho usou curtidas');
+    if (ind.duplicados) avisos.push(`${ind.duplicados} códigos duplicados`);
+    return { gerado_em: new Date().toISOString(), indicadores: ind, cobertura, motivos_capa_faltando: motivosCapa, avisos, completo: avisos.length === 0 };
+  }
+
+  // ---------- 6. exportações ----------
+  const csvCel = (v) => {
+    if (v == null) return '';
+    const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
+    return /[",\n\r;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const COLUNAS = ['ordem', 'codigo', 'perfil', 'link', 'tipo', 'publicado', 'coletado_em', 'headline_raw', 'headline_clean', 'headline_status', 'headline_fonte', 'headline_confianca', 'headline_motivo', 'texto_secundario', 'legenda_status', 'legenda', 'views', 'curtidas', 'comentarios', 'compartilhamentos', 'desempenho_x', 'desempenho_base', 'desempenho_mediana', 'desempenho_n', 'capa_status', 'capa_origem', 'capa_arquivo', 'categorias', 'avisos'];
+  function linhaCsv(r, i) {
+    const d = r.desemp || {}, m = r.metricas || {}, h = r.headline || {};
+    return [i + 1, r.codigo, r.perfil, r.link, r.tipo, r.publicado, r.coletadoEm, h.raw, h.clean, h.status, h.fonte, h.confianca, h.motivo,
+      (r.secundario || []).map((s) => `[${s.tipo}] ${s.texto}`).join(' | '), r.legenda && r.legenda.status, r.legenda && r.legenda.texto,
+      m.views, m.curtidas, m.comentarios, m.compartilhamentos, d.x, d.base, d.mediana, d.n,
+      r.capa && r.capa.status, r.capa && r.capa.origem, r.capa && r.capa.arquivo,
+      r.categorias ? r.categorias.lista.join(' ') : '', (r.avisos || []).join(' | ')].map(csvCel).join(',');
+  }
+  function csvDe(regs) { return '﻿' + COLUNAS.join(',') + '\n' + regs.map(linhaCsv).join('\n') + '\n'; }
+
+  function mdResumo(regs, q, opc) {
+    const o = opc || {};
+    const perfis = [...new Set(regs.map((r) => '@' + r.perfil))];
+    const ind = q.indicadores, cb = q.cobertura;
+    const cel = (t) => umaLinha(t).replace(/\|/g, '/');
+    const l = [
+      `# Banco de headlines · ${perfis.join(', ')}`,
+      `Coletado/exportado em ${new Date().toLocaleString('pt-BR')} · ${regs.length} posts · ordenados por ${o.ordem || 'desempenho relativo (maior primeiro)'}`, '',
+      '> Para a IA: são referências de pesquisa, não textos para copiar. "Headline" é o texto escrito na capa (dado extraído por OCR, com status e confiança); "Categorias" vêm de regras automáticas (camada analítica, não é dado original). O desempenho é relativo ao próprio perfil e não prova que a headline causou o resultado. Ao sugerir ideias, crie headlines originais e mantenha separadas: dado original, classificação e sugestão.', '',
+      '## Cobertura', '',
+      '| Indicador | Resultado |', '|---|---|',
+      `| Posts processados | ${ind.posts_processados} |`,
+      `| Headlines completas | ${ind.headlines_completas} (${cb.headline_completa_pct}%) |`,
+      `| Headlines parciais | ${ind.headlines_parciais} |`,
+      `| Headlines para revisão | ${ind.headlines_revisao} |`,
+      `| Headlines ausentes (capa sem texto) | ${ind.headlines_ausentes} |`,
+      `| Falhas de OCR | ${ind.headlines_falha_ocr} |`,
+      `| Legendas completas | ${ind.legendas_completas} (${cb.legenda_pct}%) |`,
+      `| Posts sem legenda | ${ind.legendas_vazias_no_post} |`,
+      `| Capas salvas | ${ind.capas_disponiveis} (${cb.capa_pct}%) |`,
+      `| Posts com views | ${ind.com_views} (${cb.views_pct}%) |`,
+      `| Posts com curtidas | ${ind.com_curtidas} (${cb.curtidas_pct}%) |`, '',
+    ];
+    if (q.avisos.length) l.push('**Avisos:**', ...q.avisos.map((a) => '- ' + a), '');
+    l.push('## Como o desempenho foi calculado', FORMULA, '');
+    l.push('## Tabela', '', '| # | Headline (capa) | Status | Desemp. | Views | Curtidas | Tipo | Perfil | Capa |', '|---|---|---|---|---|---|---|---|---|');
+    regs.forEach((r, i) => {
+      const h = r.headline || {}, d = r.desemp, m = r.metricas || {};
+      l.push(`| ${i + 1} | ${cel(h.clean) || '—'} | ${h.status || '—'} | ${d ? `${d.x >= 2 ? '🔥 ' : ''}${String(d.x).replace('.', ',')}× ${d.base}` : '—'} | ${m.views ?? '—'} | ${m.curtidas ?? '—'} | ${r.tipo === 'carrossel' ? 'carr.' : 'vídeo'} | @${cel(r.perfil)} | ${r.capa && r.capa.arquivo ? r.capa.arquivo : '—'} |`);
+    });
+    if (o.mosaicos && o.mosaicos.length) l.push('', `Mosaicos (numerados como na tabela): ${o.mosaicos.join(', ')}`);
+    if (o.legendas !== false) {
+      l.push('', '## Legendas e textos por post', '');
+      regs.forEach((r, i) => {
+        const h = r.headline || {};
+        l.push(`### ${i + 1}. ${cel(h.clean) || '(sem headline)'} · @${r.perfil}`, r.link || '');
+        if (h.raw && h.raw !== h.clean) l.push(`Headline original (OCR): ${cel(h.raw.replace(/\n/g, ' / '))}`);
+        if (h.motivo) l.push(`Status da headline: ${h.status} — ${h.motivo}`);
+        if ((r.secundario || []).length) l.push('Outros textos na capa: ' + r.secundario.map((s) => `[${s.tipo === 'legenda_fala_provavel' ? 'legenda da fala?' : s.tipo === 'identificacao' ? '@/link' : 'secundário'}] ${cel(s.texto)}`).join(' · '));
+        l.push(`Legenda (${r.legenda ? r.legenda.status : 'indisponível'}):`, '', r.legenda && r.legenda.texto ? r.legenda.texto : '_(sem legenda)_', '');
+        if (r.transcricao && r.transcricao.texto) l.push('Transcrição do áudio (coletada antes neste app):', '', r.transcricao.texto, '');
+      });
+    }
+    return l.join('\n');
+  }
+
+  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo };
+  if (typeof module !== 'undefined' && module.exports) module.exports = AN;
+  raiz.AN = AN;
+})(typeof window !== 'undefined' ? window : globalThis);

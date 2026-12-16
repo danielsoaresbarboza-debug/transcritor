@@ -548,19 +548,8 @@ const mediana = (xs) => {
 };
 const fmtX = (x) => String(x).replace('.', ',') + '×';
 // compara cada post com a mediana do próprio perfil (vídeo: views; carrossel: curtidas)
-function calcularDesempenho(lista) {
-  const vids = lista.filter((v) => !ehCarr(v)), carrs = lista.filter(ehCarr);
-  const medViews = mediana(vids.map((v) => v.views));
-  const medCurtV = mediana(vids.map((v) => v.curtidas));
-  const medCurtC = carrs.filter((v) => v.curtidas).length >= 3 ? mediana(carrs.map((v) => v.curtidas)) : mediana(lista.map((v) => v.curtidas));
-  for (const v of lista) {
-    let x = null, base = '';
-    if (!ehCarr(v) && v.views && medViews && vids.filter((y) => y.views).length >= 3) { x = v.views / medViews; base = 'views'; }
-    else if (v.curtidas && (ehCarr(v) ? medCurtC : medCurtV)) { x = v.curtidas / (ehCarr(v) ? medCurtC : medCurtV); base = 'curtidas'; }
-    v.desemp = x ? { x: Math.round(x * 10) / 10, base } : null;
-  }
-  return { medViews, medCurtV, medCurtC };
-}
+// fórmula documentada em analise.js (AN.FORMULA)
+function calcularDesempenho(lista) { return AN.calcularDesempenho(lista); }
 let etiquetas = ler('etiquetas', {});
 const etiquetasDe = (nome) => etiquetas[(nome || '').toLowerCase()] || [];
 function fichaPerfil(p, lista) {
@@ -983,6 +972,24 @@ async function atualizarUrls(v) {
 const ocrPend = new Map();
 let ocrSeq = 0;
 window.aoOcr = (id, texto) => { const f = ocrPend.get(id); if (f) { ocrPend.delete(id); f(texto || ''); } };
+const ocrBlPend = new Map();
+let ocrBlSeq = 0;
+window.aoOcrBlocos = (id, t) => { const f = ocrBlPend.get(id); if (f) { ocrBlPend.delete(id); let j = null; try { j = JSON.parse(t); } catch (e) { j = { erro: 'resposta inválida' }; } f(j); } };
+// OCR com posição e tamanho de cada linha; sem a ponte nova, cai no texto simples (sem geometria)
+async function lerOcrBlocos(blob) {
+  const b64 = await blobB64(blob);
+  if (A.ocrBlocos) {
+    return new Promise((ok) => {
+      const id = ++ocrBlSeq;
+      ocrBlPend.set(id, ok);
+      A.ocrBlocos(id, b64);
+      setTimeout(() => { if (ocrBlPend.has(id)) { ocrBlPend.delete(id); ok({ erro: 'tempo esgotado (25 s)' }); } }, 25000);
+    });
+  }
+  if (!A.ocr) return { erro: 'leitura de texto indisponível neste aparelho' };
+  const t = await lerTexto(blob, true);
+  return { linhas: t.split('\n').map((x) => ({ texto: x })) };
+}
 async function lerTexto(blob, forcar) {
   if ((!pref.lerTexto && !forcar) || !A.ocr) return '';
   try {
@@ -1189,7 +1196,8 @@ function desenharCapa(cx, bmp, x, y, w, h) {
   cx.drawImage(bmp, (bmp.width - sw) / 2, (bmp.height - sh) / 2, sw, sh, x, y, w, h);
 }
 // tiles: [{ blob, rot }] → [{ blob, w, h, n }] (carrossel com muitas páginas vira mais de um mosaico)
-async function montarMosaicos(tiles, carrossel) {
+async function montarMosaicos(tiles, carrossel, opc) {
+  const o = opc || {};
   const bmps = [];
   for (const t of tiles) {
     try {
@@ -1200,13 +1208,13 @@ async function montarMosaicos(tiles, carrossel) {
     } catch (e) {}
   }
   if (!bmps.length) return [];
-  const porMosaico = carrossel ? 9 : 8;
+  const porMosaico = o.porArquivo || (carrossel ? 9 : 8);
   const grupos = [];
   for (let i = 0; i < bmps.length; i += porMosaico) grupos.push(bmps.slice(i, i + porMosaico));
   const saida = [];
   for (const g of grupos) {
     const n = g.length;
-    const cols = carrossel ? Math.min(3, n) : (n <= 4 ? n : 4);
+    const cols = o.cols ? Math.min(o.cols, n) : carrossel ? Math.min(3, n) : (n <= 4 ? n : 4);
     const rows = Math.ceil(n / cols);
     const gap = 6;
     const tw = Math.floor((MOS_LARG - gap * (cols + 1)) / cols);
@@ -1222,7 +1230,10 @@ async function montarMosaicos(tiles, carrossel) {
     cx.fillStyle = '#111'; cx.fillRect(0, 0, W, H);
     g.forEach((t, k) => {
       const x = gap + (k % cols) * (tw + gap), y = gap + Math.floor(k / cols) * (th + gap);
-      desenharCapa(cx, t.b, x, y, tw, th);
+      if (o.conter) {
+        const f = Math.min(tw / t.b.width, th / t.b.height), dw = t.b.width * f, dh = t.b.height * f;
+        cx.drawImage(t.b, x + (tw - dw) / 2, y + (th - dh) / 2, dw, dh);
+      } else desenharCapa(cx, t.b, x, y, tw, th);
       if (t.rot) {
         cx.font = 'bold 24px sans-serif';
         const lw = cx.measureText(t.rot).width + 16;
@@ -1723,7 +1734,8 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
   }
 });
 
-// ---------- banco de headlines: só a capa (headline) e a legenda, sem transcrever ----------
+// ---------- banco de headlines: headline da capa + legenda, sem transcrever ----------
+// Modelo de cada registro (v2) e regras: ver analise.js (migrarRegistro, classificarTextoCapa, relatorioQualidade)
 const HLDB = (() => {
   let p = null;
   const abrir = () => p || (p = new Promise((ok, falha) => {
@@ -1741,54 +1753,79 @@ const HLDB = (() => {
       t.onerror = () => falha(t.error);
     });
   };
-  return { guardar: (r) => op('readwrite', (s) => s.put(r)), pegar: (c) => op('readonly', (s) => s.get(c)), apagar: (c) => op('readwrite', (s) => s.delete(c)) };
+  return { guardar: (r) => op('readwrite', (s) => s.put(r)), pegar: (c) => op('readonly', (s) => s.get(c)) };
 })();
 let banco = ler('bancoHeadlines', {});
-let hlPref = Object.assign({ qtd: 30, tipo: 'video', filtro: 'todos', perfil: '' }, ler('hlPref', {}));
-let coletandoHl = false, pararHl = false;
+for (const k of Object.keys(banco)) banco[k] = AN.migrarRegistro(banco[k]);
+let hlPref = Object.assign({ qtd: 30, tipo: 'video', filtro: 'todos', perfil: '', mos: '3x3' }, ler('hlPref', {}));
+let coletandoHl = false, pararHl = false, ultimoRelatorio = null;
 const salvarBanco = () => gravar('bancoHeadlines', banco);
+const salvarHlPref = () => gravar('hlPref', hlPref);
 function pintarHlPref() {
   $$('#seg-hl-qtd button').forEach((b) => b.classList.toggle('sel', +b.dataset.q === hlPref.qtd));
   $$('#seg-hl-tipo button').forEach((b) => b.classList.toggle('sel', b.dataset.t === hlPref.tipo));
   $$('#seg-hl-filtro button').forEach((b) => b.classList.toggle('sel', b.dataset.f === hlPref.filtro));
+  $$('#seg-hl-mos button').forEach((b) => b.classList.toggle('sel', b.dataset.m === hlPref.mos));
   const perfis = [...new Set(Object.values(banco).map((x) => x.perfil))].sort();
   $('#sel-hl-perfil').innerHTML = `<option value="">Todos os perfis (${perfis.length})</option>` + perfis.map((p) => `<option value="${esc(p)}" ${p === hlPref.perfil ? 'selected' : ''}>@${esc(p)}</option>`).join('');
   const sug = [...new Set([...Object.keys(acomp), ...ler('historico', []).map((x) => x.perfil && x.perfil.nome).filter(Boolean)])].slice(0, 8);
   $('#hl-atalhos').innerHTML = sug.map((n) => `<button type="button" class="etq sug" data-hlp="${esc(n)}">@${esc(n)}</button>`).join('');
   $$('#hl-atalhos [data-hlp]').forEach((b) => (b.onclick = () => { $('#in-hl').value = b.dataset.hlp; A.toque(); }));
 }
-const salvarHlPref = () => gravar('hlPref', hlPref);
 $$('#seg-hl-qtd button').forEach((b) => b.addEventListener('click', () => { hlPref.qtd = +b.dataset.q; salvarHlPref(); pintarHlPref(); A.toque(); }));
 $$('#seg-hl-tipo button').forEach((b) => b.addEventListener('click', () => { hlPref.tipo = b.dataset.t; salvarHlPref(); pintarHlPref(); A.toque(); }));
 $$('#seg-hl-filtro button').forEach((b) => b.addEventListener('click', () => { hlPref.filtro = b.dataset.f; salvarHlPref(); pintarHlPref(); pintarBanco(); A.toque(); }));
+$$('#seg-hl-mos button').forEach((b) => b.addEventListener('click', () => { hlPref.mos = b.dataset.m; salvarHlPref(); pintarHlPref(); A.toque(); }));
 $('#sel-hl-perfil').addEventListener('change', (e) => { hlPref.perfil = e.target.value; salvarHlPref(); pintarBanco(); });
 $('#btn-headlines').addEventListener('click', () => { A.toque(); pintarHlPref(); pintarBanco(); ir('headlines'); });
 
-function listaBanco() {
+const ROT_STATUS = { completa: 'completa', parcial: 'parcial', revisao: 'revisar', ausente: 'sem texto na capa', falhou: 'falha' };
+function listaBanco(semFiltro) {
   return Object.values(banco)
     .filter((x) => !hlPref.perfil || x.perfil === hlPref.perfil)
-    .filter((x) => hlPref.filtro !== 'fogo' || (x.desemp && x.desemp.x >= 2))
-    .sort((a, b) => ((b.desemp && b.desemp.x) || 0) - ((a.desemp && a.desemp.x) || 0) || (b.views || b.curtidas || 0) - (a.views || a.curtidas || 0));
+    .filter((x) => semFiltro || hlPref.filtro !== 'fogo' || (x.desemp && x.desemp.x >= 2))
+    .sort((a, b) => ((b.desemp && b.desemp.x) || 0) - ((a.desemp && a.desemp.x) || 0) || ((b.metricas && (b.metricas.views || b.metricas.curtidas)) || 0) - ((a.metricas && (a.metricas.views || a.metricas.curtidas)) || 0));
+}
+function pintarQualidade(q) {
+  if (!q) { $('#hl-qualidade').innerHTML = ''; return; }
+  const i = q.indicadores, c = q.cobertura;
+  $('#hl-qualidade').innerHTML = `<div class="ficha"><div class="nums">
+    <span><b>${i.posts_processados}</b> posts</span>
+    <span><b>${i.headlines_completas}</b> headlines completas (${c.headline_completa_pct}%)</span>
+    <span><b>${i.headlines_parciais}</b> parciais</span>
+    <span><b>${i.headlines_revisao}</b> para revisar</span>
+    <span><b>${i.headlines_ausentes}</b> sem texto na capa</span>
+    <span><b>${i.headlines_falha_ocr}</b> falhas de leitura</span>
+    <span><b>${i.capas_disponiveis}</b> capas (${c.capa_pct}%)</span>
+    <span><b>${i.legendas_completas}</b> legendas</span>
+    <span><b>${i.com_views}</b> com views</span></div>
+    ${q.avisos.length ? `<div class="bio" style="max-height:none">${q.avisos.map(esc).join('<br>')}</div>` : ''}</div>`;
 }
 const urlsHl = [];
 async function pintarBanco() {
   const l = listaBanco();
-  $('#hl-sub').textContent = `${Object.keys(banco).length} headlines no banco`;
+  $('#hl-sub').textContent = `${Object.keys(banco).length} posts no banco`;
   $('#hl-acoes').classList.toggle('oculto', !l.length);
+  $('#hl-mos-barra').classList.toggle('oculto', !l.length);
+  pintarQualidade(l.length ? AN.relatorioQualidade(listaBanco(true)) : null);
   urlsHl.splice(0).forEach((u) => URL.revokeObjectURL(u));
-  $('#lista-hl').innerHTML = l.length ? l.slice(0, 300).map((x, i) => `
+  $('#lista-hl').innerHTML = l.length ? l.slice(0, 400).map((x, i) => {
+    const h = x.headline || {}, m = x.metricas || {};
+    return `
     <button type="button" class="hl" data-hl="${esc(x.codigo)}">
       <span class="num">${i + 1}</span>
       <span class="sem" data-capa="${esc(x.codigo)}"></span>
-      <span style="flex:1;min-width:0"><b class="${x.headline ? '' : 'vazio'}">${esc(x.headline || '(sem texto na capa)')}</b>
-        <small>${[x.desemp ? `<span class="${x.desemp.x >= 2 ? 'fogo' : ''}">${x.desemp.x >= 2 ? '🔥 ' : ''}${fmtX(x.desemp.x)}</span>` : '', x.views ? fmtNum(x.views) + ' views' : x.curtidas ? fmtNum(x.curtidas) + ' curt.' : '', x.tipo === 'carrossel' ? 'carrossel' : 'vídeo', '@' + esc(x.perfil)].filter(Boolean).join(' · ')}</small>
-        ${x.legenda ? `<span class="leg">${esc(umaLinha(x.legenda).slice(0, 160))}</span>` : ''}</span>
-    </button>`).join('') : '<p class="nota-descobrir" style="margin-top:14px">Nenhuma headline ainda. Digite um @ e toque em Coletar.</p>';
+      <span style="flex:1;min-width:0"><b class="${h.clean ? '' : 'vazio'}">${esc(h.clean || (h.status === 'falhou' ? '(falha ao ler a capa)' : '(sem texto na capa)'))}</b>
+        <small><span class="st st-${esc(h.status)}">${esc(ROT_STATUS[h.status] || h.status || '?')}</span>${[x.desemp ? `<span class="${x.desemp.x >= 2 ? 'fogo' : ''}">${x.desemp.x >= 2 ? '🔥 ' : ''}${fmtX(x.desemp.x)} ${esc(x.desemp.base)}</span>` : '', m.views ? fmtNum(m.views) + ' views' : m.curtidas ? fmtNum(m.curtidas) + ' curt.' : '', x.tipo === 'carrossel' ? 'carrossel' : 'vídeo', '@' + esc(x.perfil)].filter(Boolean).map((t) => ' · ' + t).join('')}</small>
+        ${h.motivo ? `<span class="leg">${esc(h.motivo)}</span>` : ''}
+        ${x.legenda && x.legenda.texto ? `<span class="leg">${esc(umaLinha(x.legenda.texto).slice(0, 160))}</span>` : ''}</span>
+    </button>`;
+  }).join('') : '<p class="nota-descobrir" style="margin-top:14px">Nenhuma headline ainda. Digite um @ e toque em Coletar.</p>';
   $$('#lista-hl [data-hl]').forEach((b) => (b.onclick = () => {
     const x = banco[b.dataset.hl];
-    if (x && x.headline) { A.copiar(x.headline); aviso('Headline copiada'); }
+    if (x && x.headline && x.headline.clean) { A.copiar(x.headline.clean); aviso('Headline copiada'); }
   }));
-  for (const el of $$('#lista-hl [data-capa]').slice(0, 120)) {
+  for (const el of $$('#lista-hl [data-capa]').slice(0, 150)) {
     try {
       const r = await HLDB.pegar(el.dataset.capa);
       if (r && r.blob && el.isConnected) { const u = URL.createObjectURL(r.blob); urlsHl.push(u); el.outerHTML = `<img src="${u}" alt="">`; }
@@ -1800,15 +1837,53 @@ function statusHl(t, girando) {
   el.classList.toggle('oculto', !t);
   el.innerHTML = t ? `${girando ? '<span class="girando" style="position:static;width:16px;height:16px;border-width:2px;border-color:rgba(255,154,61,.3);border-top-color:var(--a1)"></span>' : ''}<span>${t}</span>` : '';
 }
-// capa pequena para o banco (economiza espaço)
-async function capaPequena(blob) {
+// capa guardada em até 720 px de largura, sem distorcer
+async function reduzirCapa(blob) {
   try {
     const b = await createImageBitmap(blob);
-    const esc2 = Math.min(1, 360 / b.width);
-    const c = document.createElement('canvas'); c.width = Math.round(b.width * esc2); c.height = Math.round(b.height * esc2);
-    c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); b.close && b.close();
-    return await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.75));
-  } catch (e) { return blob; }
+    const f = Math.min(1, 720 / b.width);
+    const c = document.createElement('canvas'); c.width = Math.round(b.width * f); c.height = Math.round(b.height * f);
+    c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+    const dim = { largura: b.width, altura: b.height };
+    b.close && b.close();
+    return { blob: await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82)), ...dim };
+  } catch (e) { return null; }
+}
+// baixa a capa registrando a origem e o motivo da falha; tenta links novos se os antigos expiraram
+async function obterCapa(v) {
+  const tentativas = [];
+  const tentar = async (url, origem) => {
+    if (!url) { tentativas.push(`${origem}: sem link`); return null; }
+    try { const b = await baixarImagem(url); return { blob: b, origem }; } catch (e) { tentativas.push(`${origem}: ${e.message}`); return null; }
+  };
+  let r = await tentar(v.capa, 'capa_da_fonte');
+  if (!r && v.thumb && v.thumb !== v.capa) r = await tentar(v.thumb, 'miniatura_da_fonte');
+  if (!r && temCaptura()) {
+    try { await atualizarUrls(v); } catch (e) { tentativas.push('reabrir o post: ' + e.message); }
+    r = await tentar(v.capa, 'capa_da_fonte (link renovado)');
+  }
+  return r ? { ...r, tentativas } : { blob: null, origem: null, tentativas };
+}
+// views: a grade do perfil não traz reproduções; a aba Reels traz (play_count)
+function coletarViewsReels(nome, codigos, parar) {
+  return exclusivo(async () => {
+    capPerfil = '';
+    A.igAbrir(`https://www.instagram.com/${nome}/reels/`);
+    const faltam = () => codigos.filter((c) => { const m = cap.midias.get(c); return !(m && m.views > 0); }).length;
+    const t0 = Date.now();
+    let antes = -1, parado = 0;
+    while (Date.now() - t0 < Math.min(180000, 20000 + codigos.length * 900)) {
+      await dormir(1500);
+      A.igPedirEstado();
+      const f = faltam();
+      statusHl(`Lendo as views na aba Reels… ${codigos.length - f} de ${codigos.length}`, true);
+      if (!f || (parar && parar())) break;
+      if (f === antes) { parado++; if (parado === 3 && A.igRolarVolta) { A.igRolarVolta(); continue; } if (parado >= 7) break; } else parado = 0;
+      antes = f;
+      A.igRolar();
+    }
+    capPerfil = '';
+  });
 }
 $('#form-hl').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1820,6 +1895,7 @@ $('#form-hl').addEventListener('submit', async (e) => {
   $('#in-hl').value = nome; $('#in-hl').blur();
   coletandoHl = true; pararHl = false; A.toque(); A.manterTelaLigada(true);
   $('#btn-hl span').textContent = 'Parar';
+  let encontrados = 0;
   try {
     statusHl(`Lendo o feed de @${esc(nome)}…`, true);
     const todos = hlPref.qtd >= 999;
@@ -1829,34 +1905,75 @@ $('#form-hl').addEventListener('submit', async (e) => {
       aoProgresso: (n) => statusHl(`Lendo o feed de @${esc(nome)}… ${n} posts`, true),
     });
     let lista = r.videos;
-    calcularDesempenho(lista);
+    encontrados = lista.length;
     if (hlPref.tipo === 'video') lista = lista.filter((v) => !ehCarr(v));
     if (!todos) lista = lista.slice(0, hlPref.qtd);
-    let k = 0, comTexto = 0;
+    // views pela aba Reels (antes de calcular o desempenho)
+    const vids = lista.filter((v) => !ehCarr(v));
+    if (vids.length && !pararHl && vids.filter((v) => v.views > 0).length < vids.length * 0.5) {
+      try {
+        await coletarViewsReels(nome, vids.map((v) => v.codigo), () => pararHl);
+        for (const v of vids) { const m = cap.midias.get(v.codigo); if (m && m.views > 0) v.views = m.views; }
+      } catch (e2) { if (e2 instanceof ErroLogin || e2 instanceof ErroLimite) throw e2; }
+    }
+    // desempenho sobre todos os posts lidos do perfil (mesmo grupo), como documentado
+    AN.calcularDesempenho(r.videos);
+    const coletadoEm = new Date().toISOString();
+    let k = 0;
     for (const v of lista) {
       if (pararHl) break;
       k++;
       statusHl(`Lendo as capas · ${k} de ${lista.length}`, true);
       const velho = banco[v.codigo];
-      let headline = velho && velho.headline;
-      if (headline == null || !(await HLDB.pegar(v.codigo))) {
-        try {
-          const blob = await baixarImagem(v.capa || v.thumb);
-          if (headline == null) headline = umaLinha(await lerTexto(blob, true));
-          await HLDB.guardar({ codigo: v.codigo, blob: await capaPequena(blob) });
-        } catch (e2) { if (headline == null) headline = ''; }
-      }
-      if (headline) comTexto++;
-      banco[v.codigo] = {
-        codigo: v.codigo, perfil: nome, tipo: ehCarr(v) ? 'carrossel' : 'video', headline: headline || '',
-        legenda: v.descricao || '', views: v.views || null, curtidas: v.curtidas ?? null, comentarios: v.comentarios ?? null,
-        desemp: v.desemp || null, data: v.data || null, duracao: v.duracao || null, em: Date.now(),
+      const reg = {
+        v: 2, codigo: v.codigo, perfil: nome, tipo: ehCarr(v) ? 'carrossel' : 'video', link: linkPost(v),
+        publicado: v.data ? new Date(v.data * 1000).toISOString() : null, coletadoEm, duracao: v.duracao || null,
+        headline: null, secundario: [],
+        legenda: v.descricao ? { texto: v.descricao, status: 'completa', fonte: 'dados_do_instagram' }
+          : v.dom ? { texto: '', status: 'indisponivel', fonte: 'grade_da_pagina (sem legenda nos dados)' }
+          : { texto: '', status: 'vazia', fonte: 'dados_do_instagram' },
+        capa: null,
+        metricas: { views: v.views > 0 ? v.views : null, curtidas: v.curtidas ?? null, comentarios: v.comentarios ?? null, compartilhamentos: v.compartilhamentos ?? null, salvamentos: null },
+        desemp: v.desemp || null, categorias: null, avisos: [], erros: [],
       };
+      if (!reg.metricas.views && reg.tipo === 'video') reg.avisos.push('views não disponíveis (nem na aba Reels)');
+      const reaproveitar = velho && velho.v === 2 && velho.capa && velho.capa.status === 'ok' && velho.headline && velho.headline.status !== 'falhou' && velho.headline.linhasOcr !== undefined && (await HLDB.pegar(v.codigo));
+      if (reaproveitar) {
+        reg.headline = velho.headline; reg.secundario = velho.secundario || []; reg.capa = velho.capa;
+      } else {
+        const c = await obterCapa(v);
+        if (!c.blob) {
+          reg.capa = { status: 'falhou', origem: null, erro: c.tentativas.join(' | ').slice(0, 300) || 'sem link de imagem', arquivo: null };
+          reg.headline = { raw: null, clean: null, fonte: null, confianca: null, status: 'falhou', motivo: 'não foi possível baixar a capa', timestamp: null };
+          reg.erros.push('capa: ' + reg.capa.erro);
+        } else {
+          const ocr = await lerOcrBlocos(c.blob);
+          const cl = AN.classificarTextoCapa(ocr, reg.tipo === 'carrossel' ? 'ocr_pagina1' : 'ocr_capa');
+          reg.headline = { ...cl.headline, linhasOcr: cl.linhasOcr, motorOcr: ocr && ocr.motor || null };
+          reg.secundario = cl.secundario;
+          if (ocr && ocr.erro) reg.erros.push('ocr: ' + ocr.erro);
+          const red = await reduzirCapa(c.blob);
+          if (red && red.blob) {
+            await HLDB.guardar({ codigo: v.codigo, blob: red.blob });
+            reg.capa = { status: 'ok', origem: c.origem, largura: red.largura, altura: red.altura, erro: null, tentativas: c.tentativas.length ? c.tentativas : undefined };
+          } else {
+            reg.capa = { status: 'falhou', origem: c.origem, erro: 'imagem corrompida (não abriu)', arquivo: null };
+            reg.erros.push('capa corrompida');
+          }
+        }
+      }
+      reg.categorias = AN.categoriasHeadline(reg.headline && reg.headline.clean);
+      banco[v.codigo] = reg;
       if (k % 5 === 0) salvarBanco();
     }
+    // padrão do perfil: texto curto repetido no mesmo lugar = legenda da fala
+    AN.reclassificarPorPerfil(Object.values(banco).filter((x) => x.perfil === nome));
     salvarBanco();
     hlPref.perfil = nome; salvarHlPref(); pintarHlPref();
-    statusHl(`${k} posts de @${esc(nome)} no banco · ${comTexto} com headline na capa.`, false);
+    const doPerfil = Object.values(banco).filter((x) => x.perfil === nome);
+    ultimoRelatorio = AN.relatorioQualidade(doPerfil, { encontrados });
+    const ind = ultimoRelatorio.indicadores;
+    statusHl(`${k} posts de @${esc(nome)} processados · ${ind.headlines_completas} completas, ${ind.headlines_parciais} parciais, ${ind.headlines_revisao} para revisar, ${ind.headlines_ausentes} sem texto, ${ind.headlines_falha_ocr} falhas · ${ind.capas_disponiveis} capas · ${ind.com_views} com views.`, false);
     pintarBanco();
   } catch (e) {
     if (e instanceof ErroLogin) { statusHl('', false); depoisDoLogin = null; abrirFolha('f-login'); }
@@ -1868,52 +1985,84 @@ $('#form-hl').addEventListener('submit', async (e) => {
     $('#btn-hl span').textContent = 'Coletar headlines';
   }
 });
-function mdHeadlines(l) {
-  const perfis = [...new Set(l.map((x) => '@' + x.perfil))];
-  const linhas = [`# Banco de headlines · ${perfis.join(', ')}`,
-    `${l.length} posts · ordenados por desempenho · ${new Date().toLocaleDateString('pt-BR')}`, '',
-    '> Para a IA: cada linha é um post do Instagram. "Headline" é o texto escrito na capa do vídeo (o gancho visual); "Desemp." é quantas vezes o post rendeu a mediana do perfil (🔥 = 2× ou mais). As imagens em capas/ são mosaicos das capas, numeradas como na tabela. Use para achar as fórmulas de headline que mais funcionam (estrutura, números, palavras, promessa, tamanho) e explique os padrões.', '',
-    '| # | Headline da capa | Desemp. | Views | Tipo | Perfil | Legenda (início) |', '|---|---|---|---|---|---|---|'];
-  const cel = (t) => String(t || '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
-  l.forEach((x, i) => linhas.push(`| ${i + 1} | ${cel(x.headline) || '-'} | ${x.desemp ? (x.desemp.x >= 2 ? '🔥 ' : '') + fmtX(x.desemp.x) : '-'} | ${x.views ? fmtNum(x.views) : '-'} | ${x.tipo === 'carrossel' ? 'carr.' : 'vídeo'} | @${cel(x.perfil)} | ${cel(x.legenda).slice(0, 110)} |`));
-  return linhas.join('\n');
-}
 $('#btn-hl-copiar').addEventListener('click', () => {
-  const l = listaBanco();
+  const l = listaBanco().filter((x) => x.headline && x.headline.clean);
   if (!l.length) return;
-  A.copiar(l.map((x, i) => `${i + 1}. ${x.headline || '(sem texto na capa)'}${x.desemp ? ` — ${x.desemp.x >= 2 ? '🔥 ' : ''}${fmtX(x.desemp.x)}` : ''} (@${x.perfil})`).join('\n'));
+  A.copiar(l.map((x, i) => `${i + 1}. ${x.headline.clean} [${ROT_STATUS[x.headline.status] || x.headline.status}]${x.desemp ? ` — ${x.desemp.x >= 2 ? '🔥 ' : ''}${fmtX(x.desemp.x)} ${x.desemp.base}` : ''} (@${x.perfil})`).join('\n'));
   aviso(`${l.length} headlines copiadas`);
 });
+// pacote: manifest.json, posts.json, headlines.csv, resumo.md, legendas/, transcricoes/, capas/, mosaicos/, relatorio_qualidade.json
 $('#btn-hl-ia').addEventListener('click', async () => {
   const btn = $('#btn-hl-ia'), rot = $('#btn-hl-ia span');
-  const l = listaBanco().slice(0, 150);
+  const l = listaBanco();
   if (!l.length || btn.disabled) return;
   btn.disabled = true; A.toque();
   try {
-    rot.textContent = 'Montando as capas…';
-    // mosaicos com as capas dos 36 primeiros (9 por imagem), numeradas como na tabela
+    const num = (i) => String(i + 1).padStart(3, '0');
+    const arquivos = [];
+    const regs = l.map((x) => JSON.parse(JSON.stringify(x)));
+    // capas individuais (todas as disponíveis)
     const tiles = [];
-    for (let i = 0; i < Math.min(36, l.length); i++) {
-      const r = await HLDB.pegar(l[i].codigo);
-      if (r && r.blob) tiles.push({ blob: r.blob, rot: '#' + (i + 1) });
+    for (let i = 0; i < regs.length; i++) {
+      rot.textContent = `Capas ${i + 1} de ${regs.length}…`;
+      const r = regs[i];
+      const c = await HLDB.pegar(r.codigo);
+      if (c && c.blob) {
+        const nomeArq = `capas/${num(i)}-${r.codigo}.jpg`;
+        arquivos.push({ nome: nomeArq, blob: c.blob });
+        r.capa = { ...(r.capa || {}), status: 'ok', arquivo: nomeArq };
+        tiles.push({ blob: c.blob, rot: '#' + (i + 1) });
+      } else if (r.capa && r.capa.status === 'ok') {
+        r.capa = { ...r.capa, status: 'falhou', erro: 'capa não encontrada no armazenamento do app', arquivo: null };
+      }
+      // transcrição, se este post já foi transcrito no app (camada separada)
+      const m = memoria[r.codigo];
+      r.transcricao = m && m.transcricao ? { texto: m.transcricao, status: 'disponivel', fonte: 'transcrição feita no Transcritor' } : { texto: null, status: 'nao_coletada' };
+      if (r.legenda && r.legenda.texto) arquivos.push({ nome: `legendas/${num(i)}-${r.codigo}.txt`, blob: new Blob([r.legenda.texto], { type: 'text/plain' }) });
+      if (r.transcricao.texto) arquivos.push({ nome: `transcricoes/${num(i)}-${r.codigo}.txt`, blob: new Blob([r.transcricao.texto], { type: 'text/plain' }) });
     }
-    const mos = tiles.length ? await montarMosaicos(tiles, true) : [];
-    const imagens = mos.map((m, k) => ({ nome: `capas-${k + 1}.jpg`, blob: m.blob, tokens: TOK_IMG(m.w, m.h) }));
-    const md = mdHeadlines(l) + (imagens.length ? `\n\nImagens: ${imagens.map((m) => 'capas/' + m.nome).join(', ')} (capas dos ${tiles.length} primeiros)\n` : '');
-    const tokens = TOK_TEXTO(md) + imagens.reduce((a, m) => a + m.tokens, 0);
+    // mosaicos de TODAS as capas disponíveis, na grade escolhida
+    rot.textContent = 'Montando mosaicos…';
+    const [cols, linhas] = hlPref.mos.split('x').map(Number);
+    const mos = tiles.length ? await montarMosaicos(tiles, true, { cols, porArquivo: cols * linhas, conter: true }) : [];
+    const nomesMos = mos.map((m, k) => `mosaicos/mosaico-${String(k + 1).padStart(2, '0')}.jpg`);
+    mos.forEach((m, k) => arquivos.push({ nome: nomesMos[k], blob: m.blob }));
+    const q = AN.relatorioQualidade(regs);
+    const md = AN.mdResumo(regs, q, { mosaicos: nomesMos });
+    const posts = regs.map((r, i) => ({ ordem: i + 1, ...r }));
+    const manifest = {
+      app: 'Transcritor', versao: (A.versao && A.versao()) || '', gerado_em: new Date().toISOString(), modelo: 'v2',
+      ordem: 'desempenho relativo (maior primeiro)', formula_desempenho: AN.FORMULA,
+      arquivos: { 'posts.json': 'todos os posts, com status de cada campo', 'headlines.csv': 'uma linha por post', 'resumo.md': 'resumo legível para IA, com legendas integrais', 'relatorio_qualidade.json': 'cobertura e avisos' },
+      mosaicos: [],
+      posts: posts.map((p) => ({ numero: p.ordem, codigo: p.codigo, link: p.link, capa: p.capa && p.capa.arquivo || null, legenda: p.legenda && p.legenda.texto ? `legendas/${num(p.ordem - 1)}-${p.codigo}.txt` : null, transcricao: p.transcricao && p.transcricao.texto ? `transcricoes/${num(p.ordem - 1)}-${p.codigo}.txt` : null })),
+      limitacoes: ['salvamentos não são públicos no Instagram', 'views só aparecem quando o Instagram mostra (aba Reels)', 'headline vem de OCR da capa: confira os itens "revisar"', 'o desempenho não prova que a headline causou o resultado'],
+    };
+    // cada mosaico lista os posts que ele mostra (só entram posts com capa)
+    let idx = 0;
+    manifest.mosaicos = nomesMos.map((n) => ({ arquivo: n, posts: [] }));
+    posts.forEach((p) => { if (p.capa && p.capa.arquivo) { const k = Math.floor(idx / (cols * linhas)); if (manifest.mosaicos[k]) manifest.mosaicos[k].posts.push({ numero: p.ordem, codigo: p.codigo }); idx++; } });
+    arquivos.unshift(
+      { nome: 'manifest.json', blob: new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }) },
+      { nome: 'posts.json', blob: new Blob([JSON.stringify(posts, null, 2)], { type: 'application/json' }) },
+      { nome: 'headlines.csv', blob: new Blob([AN.csvDe(regs)], { type: 'text/csv' }) },
+      { nome: 'resumo.md', blob: new Blob([md], { type: 'text/markdown' }) },
+      { nome: 'relatorio_qualidade.json', blob: new Blob([JSON.stringify(q, null, 2)], { type: 'application/json' }) },
+    );
     const base = `headlines-${hlPref.perfil || 'banco'}-${new Date().toISOString().slice(0, 10)}`;
-    const mdBlob = new Blob([md], { type: 'text/markdown' });
-    if (A.salvarEm) {
-      A.salvarEm(base, base + '.md', 'text/markdown', await blobB64(mdBlob));
-      for (const im of imagens) A.salvarEm(base + '/capas', im.nome, 'image/jpeg', await blobB64(im.blob));
+    rot.textContent = 'Salvando…';
+    if (A.salvarEm) for (const a of arquivos) {
+      const partes = a.nome.split('/'); const nomeF = partes.pop();
+      A.salvarEm([base, ...partes].join('/'), nomeF, a.blob.type || 'application/octet-stream', await blobB64(a.blob));
     }
-    const zip = await montarZip([{ nome: base + '.md', blob: mdBlob }, ...imagens.map((im) => ({ nome: 'capas/' + im.nome, blob: im.blob }))]);
+    const zip = await montarZip(arquivos.map((a) => ({ nome: 'exportacao/' + a.nome, blob: a.blob })));
     if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = base + '.zip'; a.click(); }
-    aviso(`≈ ${fmtNum(tokens) || tokens} tokens · ${l.length} headlines · ${imagens.length} imagens`);
+    const i = q.indicadores;
+    aviso(`${regs.length} posts · ${i.capas_disponiveis} capas · ${mos.length} mosaicos · ${i.headlines_revisao} para revisar`);
   } catch (e) {
     aviso('Não consegui montar: ' + ((e && e.message) || 'erro'));
-  } finally { btn.disabled = false; rot.textContent = 'Enviar para IA'; }
+  } finally { btn.disabled = false; rot.textContent = 'Exportar pacote'; }
 });
 
 // ---------- modo investigação: lê o feed inteiro e ranqueia ----------
