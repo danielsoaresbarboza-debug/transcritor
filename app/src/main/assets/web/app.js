@@ -58,7 +58,15 @@ const E = { perfil: null, videos: [], sel: new Set(), fila: [], rodando: false, 
 
 // ---------- navegação ----------
 let telaAtual = 'inicio';
+const ABAS = ['inicio', 'descobrir', 'headlines', 'biblioteca'];
+function pintarAbas(nome) {
+  const nav = $('#abas');
+  if (!nav) return;
+  nav.classList.toggle('oculto', !ABAS.includes(nome));
+  $$('#abas [data-aba]').forEach((b) => { const on = b.dataset.aba === nome; b.classList.toggle('sel', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
+}
 function ir(nome) {
+  pintarAbas(nome);
   if (nome === telaAtual) return;
   const de = $('#v-' + telaAtual), para = $('#v-' + nome);
   de.classList.remove('ativa');
@@ -71,7 +79,7 @@ window.voltar = () => {
   if (aberta) { fecharFolhas(); return true; }
   if (telaAtual === 'resultado') { if (!E.rodando) esquecerSessao(); ir(E.sessao && E.sessao.doHistorico ? 'inicio' : (E.videos.length ? 'videos' : 'inicio')); return true; }
   if (telaAtual === 'videos' && E.voltarPara === 'descobrir') { E.voltarPara = ''; ir('descobrir'); return true; }
-  if (telaAtual === 'videos' || telaAtual === 'extrator' || telaAtual === 'descobrir' || telaAtual === 'headlines') { ir('inicio'); return true; }
+  if (telaAtual === 'videos' || telaAtual === 'extrator' || telaAtual === 'descobrir' || telaAtual === 'headlines' || telaAtual === 'biblioteca') { ir('inicio'); return true; }
   return false;
 };
 $$('[data-voltar]').forEach((b) => b.addEventListener('click', () => window.voltar()));
@@ -546,7 +554,7 @@ const mediana = (xs) => {
   const m = a.length >> 1;
   return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
 };
-const fmtX = (x) => String(x).replace('.', ',') + '×';
+const fmtX = (x) => String(Math.round(Number(x) * 10) / 10).replace('.', ',') + '×';
 // compara cada post com a mediana do próprio perfil (vídeo: views; carrossel: curtidas)
 // fórmula documentada em analise.js (AN.FORMULA)
 function calcularDesempenho(lista) { return AN.calcularDesempenho(lista); }
@@ -1426,8 +1434,11 @@ let descobrindo = false, pararDesc = false;
 let descAchados = ler('descUltimo', { nicho: '', lista: [] }).lista || [];
 let descFila = [];
 const MODELOS_CHAT = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant'];
+let verTodosPaises = false;
 function pintarDescPref() {
-  $('#paises').innerHTML = PAISES.map(([c, f, n]) => `<button type="button" data-pais="${c}" class="${descPref.paises.includes(c) ? 'sel' : ''}">${f} ${n}</button>`).join('');
+  const lista = verTodosPaises || !descPref.paises.length ? PAISES : PAISES.filter((p) => descPref.paises.includes(p[0]));
+  $('#btn-mais-paises').textContent = verTodosPaises ? 'Mostrar só os escolhidos' : `Escolher países (${PAISES.length})`;
+  $('#paises').innerHTML = lista.map(([c, f, n]) => `<button type="button" data-pais="${c}" class="${descPref.paises.includes(c) ? 'sel' : ''}">${f} ${n}</button>`).join('');
   $$('#paises [data-pais]').forEach((b) => (b.onclick = () => {
     const c = b.dataset.pais;
     descPref.paises = descPref.paises.includes(c) ? descPref.paises.filter((x) => x !== c) : [...descPref.paises, c];
@@ -1438,6 +1449,7 @@ function pintarDescPref() {
   $('#nota-descobrir').textContent = temIA() ? `IA: ${pref.gemini && A.http ? 'Gemini' : 'Groq'}`
     : 'Dica: com a chave do Gemini ou do Groq (em Ajustes) a IA sugere os perfis e traduz o nicho. Sem ela, eu procuro só pela busca do Instagram, que funciona melhor com termos em inglês.';
 }
+$('#btn-mais-paises').addEventListener('click', () => { verTodosPaises = !verTodosPaises; A.toque(); pintarDescPref(); });
 $$('#atalhos-paises [data-preset]').forEach((b) => b.addEventListener('click', () => { descPref.paises = PRESETS[b.dataset.preset].slice(); gravar('descPref', descPref); pintarDescPref(); A.toque(); }));
 $$('#seg-tamanho button').forEach((b) => b.addEventListener('click', () => { descPref.min = +b.dataset.t; gravar('descPref', descPref); pintarDescPref(); pintarAchados(); A.toque(); }));
 $('#btn-descobrir').addEventListener('click', () => {
@@ -1789,20 +1801,27 @@ function listaBanco(semFiltro) {
 function pintarQualidade(q) {
   if (!q) { $('#hl-qualidade').innerHTML = ''; return; }
   const i = q.indicadores, c = q.cobertura;
-  $('#hl-qualidade').innerHTML = `<div class="ficha"><div class="nums">
-    <span><b>${i.posts_processados}</b> posts</span>
-    <span><b>${i.headlines_completas}</b> headlines completas (${c.headline_completa_pct}%)</span>
-    <span><b>${i.headlines_parciais}</b> parciais</span>
-    <span><b>${i.headlines_revisao}</b> para revisar</span>
-    <span><b>${i.headlines_ausentes}</b> sem texto na capa</span>
-    <span><b>${i.headlines_falha_ocr}</b> falhas de leitura</span>
-    <span><b>${i.capas_disponiveis}</b> capas (${c.capa_pct}%)</span>
-    <span><b>${i.legendas_completas}</b> legendas</span>
-    <span><b>${i.com_views}</b> com views</span></div>
-    ${q.avisos.length ? `<div class="bio" style="max-height:none">${q.avisos.map(esc).join('<br>')}</div>` : ''}</div>`;
+  const card = (n, rot, cls) => `<div class="q-card ${cls || ''}"><b>${n}</b><small>${rot}</small></div>`;
+  $('#hl-qualidade').innerHTML = `<div class="q-grade">
+      ${card(i.headlines_completas, 'completas', 'ok')}${card(i.headlines_parciais + i.headlines_revisao, 'para revisar', i.headlines_parciais + i.headlines_revisao ? 'atencao' : '')}
+      ${card(i.headlines_ausentes, 'sem texto na capa')}${card(i.headlines_falha_ocr + i.capas_faltando, 'falhas', i.headlines_falha_ocr + i.capas_faltando ? 'erro' : '')}
+    </div>
+    <details class="dica-dobra q-det"><summary>Cobertura da coleta (${i.posts_processados} posts)</summary>
+      <p>Capas salvas: <b>${i.capas_disponiveis}</b> (${c.capa_pct}%) · Legendas: <b>${i.legendas_completas}</b> (${c.legenda_pct}%) · Com views: <b>${i.com_views}</b> (${c.views_pct}%) · Com curtidas: <b>${i.com_curtidas}</b> · Parciais: <b>${i.headlines_parciais}</b> · Revisar: <b>${i.headlines_revisao}</b></p>
+      ${q.avisos.length ? `<p>${q.avisos.map(esc).join('<br>')}</p>` : ''}
+    </details>`;
 }
 const urlsHl = [];
+let hlFormAberto = false;
+function pintarFormHl() {
+  const tem = Object.keys(banco).length > 0;
+  const aberto = !tem || hlFormAberto || coletandoHl;
+  $('#form-hl').classList.toggle('oculto', !aberto);
+  $('#btn-hl-novo').classList.toggle('oculto', aberto);
+}
+$('#btn-hl-novo').addEventListener('click', () => { hlFormAberto = true; A.toque(); pintarFormHl(); $('#in-hl').focus(); });
 async function pintarBanco() {
+  pintarFormHl();
   const l = listaBanco();
   $('#hl-sub').textContent = `${Object.keys(banco).length} posts no banco`;
   $('#hl-acoes').classList.toggle('oculto', !l.length);
@@ -1981,8 +2000,9 @@ $('#form-hl').addEventListener('submit', async (e) => {
     else statusHl('Parou: ' + esc((e && e.message) || 'erro'), false);
     salvarBanco(); pintarBanco();
   } finally {
-    coletandoHl = false; A.manterTelaLigada(false);
+    coletandoHl = false; A.manterTelaLigada(false); hlFormAberto = false;
     $('#btn-hl span').textContent = 'Coletar headlines';
+    pintarFormHl();
   }
 });
 $('#btn-hl-copiar').addEventListener('click', () => {
@@ -2064,6 +2084,35 @@ $('#btn-hl-ia').addEventListener('click', async () => {
     aviso('Não consegui montar: ' + ((e && e.message) || 'erro'));
   } finally { btn.disabled = false; rot.textContent = 'Exportar pacote'; }
 });
+
+// ---------- abas: início e biblioteca ----------
+$('#tab-inicio').addEventListener('click', () => { A.toque(); ir('inicio'); });
+function pintarBiblioteca() {
+  pintarAcomp(); pintarRecentes();
+  const nBanco = Object.keys(banco).length, perfisBanco = new Set(Object.values(banco).map((x) => x.perfil)).size;
+  const nAcomp = Object.keys(acomp).length, nHist = ler('historico', []).length, nAcum = acumulado().length;
+  $('#bib-resumo').innerHTML = `
+    <div class="bib-nums">
+      <button type="button" data-ir="headlines"><b>${nBanco}</b><small>headlines de ${perfisBanco} perfil${perfisBanco === 1 ? '' : 's'}</small></button>
+      <button type="button" data-ir="acomp"><b>${nAcomp}</b><small>perfis acompanhados</small></button>
+      <button type="button" data-ir="recentes"><b>${nHist}</b><small>coletas recentes</small></button>
+    </div>
+    <div class="rotulo">Arquivo acumulado · ${nAcum} post${nAcum === 1 ? '' : 's'} transcritos</div>
+    <div class="acoes-sessao" style="margin:0">
+      <button class="secundario" type="button" id="bib-copiar" ${nAcum ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg><span>Copiar tudo</span></button>
+      <button class="secundario destaque" type="button" id="bib-enviar" ${nAcum ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"/></svg><span>Enviar .md</span></button>
+    </div>`;
+  $('#bib-copiar').onclick = () => $('#btn-copiar-tudo').click();
+  $('#bib-enviar').onclick = () => $('#btn-enviar').click();
+  $$('#bib-resumo [data-ir]').forEach((b) => (b.onclick = () => {
+    A.toque();
+    if (b.dataset.ir === 'headlines') return $('#btn-headlines').click();
+    const alvo = $(b.dataset.ir === 'acomp' ? '#bloco-acomp' : '#bloco-recentes');
+    if (alvo && !alvo.classList.contains('oculto')) alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+  $('#bib-vazio').classList.toggle('oculto', !!(nBanco || nAcomp || nHist || nAcum));
+}
+$('#btn-biblioteca').addEventListener('click', () => { A.toque(); pintarBiblioteca(); ir('biblioteca'); });
 
 // ---------- modo investigação: lê o feed inteiro e ranqueia ----------
 let investigando = false, pararInvestigacao = false;
@@ -2808,6 +2857,6 @@ window.aoAtualizacao = (estado, pct, msg) => {
 $('#btn-checar').addEventListener('click', () => { A.toque(); checarAtualizacao(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checarAtualizacao(false); });
 
-pintarQtd(); pintarAjustes(); atualizarConta(); pintarRecentes(); pintarAcomp();
+pintarQtd(); pintarAjustes(); atualizarConta(); pintarRecentes(); pintarAcomp(); pintarAbas(telaAtual);
 setTimeout(() => checarAtualizacao(false), 1500);
 restaurarSessao();

@@ -33,13 +33,13 @@
     </div>
     <div class="hero">
       <h1>Do perfil ao texto,<br><span class="grad">em poucos toques.</span></h1>
-      <p>Digite o @ e receba a transcrição dos vídeos e o texto dos carrosséis, com capa e prints.</p>
+      <p>Digite o @ e receba a fala dos vídeos, o texto dos carrosséis, a capa e os números de cada post.</p>
     </div>
 
     <form id="form-busca" class="cartao busca" autocomplete="off">
       <label class="campo">
         <span class="arroba">@</span>
-        <input id="in-perfil" type="text" inputmode="text" autocapitalize="none" spellcheck="false" placeholder="perfil do instagram" enterkeyhint="search">
+        <input id="in-perfil" aria-label="Perfil do Instagram" type="text" inputmode="text" autocapitalize="none" spellcheck="false" placeholder="perfil do instagram" enterkeyhint="search">
         <button type="button" class="colar" id="btn-colar">Colar</button>
       </label>
       <div class="rotulo">Quantos posts?</div>
@@ -56,44 +56,25 @@
       </button>
     </form>
 
-    <button type="button" class="cartao arquivo-cta" id="btn-arquivo">
-      <span class="dica-ic"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4-2.5z"/></svg></span>
-      <span><b>Vídeo ou áudio do celular</b><small>Escolha da galeria ou dos arquivos. Transcreve e salva o áudio.</small></span>
-      <svg class="seta-d" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
-    </button>
+    <div class="secao-titulo">Arquivos do celular</div>
+    <div class="lista-acoes">
+      <button type="button" class="acao-linha" id="btn-arquivo">
+        <span class="dica-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4-2.5z"/></svg></span>
+        <span><b>Transcrever vídeo ou áudio</b><small>Da galeria ou dos arquivos</small></span>
+        <svg class="seta-d" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+      <button type="button" class="acao-linha" id="btn-extrator">
+        <span class="dica-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span>
+        <span><b>Só extrair o áudio</b><small>Arquivo leve, pronto para transcrever</small></span>
+        <svg class="seta-d" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+    </div>
     <input type="file" id="in-arquivo" accept="video/*,audio/*" multiple hidden>
 
-    <button type="button" class="cartao arquivo-cta descobrir-cta" id="btn-headlines">
-      <span class="dica-ic"><svg viewBox="0 0 24 24"><path d="M5 5h14M5 10h10M5 15h14M5 20h8"/></svg></span>
-      <span><b>Banco de headlines</b><small>Só a headline da capa e a legenda, sem transcrever. Rápido, para achar os padrões dos virais.</small></span>
-      <svg class="seta-d" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
-    </button>
-
-    <button type="button" class="cartao arquivo-cta descobrir-cta" id="btn-descobrir">
-      <span class="dica-ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg></span>
-      <span><b>Descobrir referências gringas</b><small>Escolha o nicho e os países e veja os maiores perfis, já com os números.</small></span>
-      <svg class="seta-d" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
-    </button>
-
-    <button type="button" class="cartao arquivo-cta" id="btn-extrator">
-      <span class="dica-ic"><svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span>
-      <span><b>Só extrair o áudio</b><small>Escolha vídeos e receba só o áudio, leve e pronto para transcrever.</small></span>
-      <svg class="seta-d" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
-    </button>
-
-    <div class="dica">
-      <span class="dica-ic"><svg viewBox="0 0 24 24"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"/></svg></span>
-      <div><b>Atalho:</b> no Instagram, toque em <b>Compartilhar</b> num perfil ou num reel e escolha <b>Transcritor</b>. Na galeria, compartilhe um vídeo com o <b>Transcritor</b> para transcrever na hora.</div>
-    </div>
-
-    <div id="bloco-acomp" class="recentes oculto">
-      <div class="secao-titulo" id="acomp-tit">Acompanhando</div>
-      <div id="lista-acomp"></div>
-    </div>
-    <div id="bloco-recentes" class="recentes oculto">
-      <div class="secao-titulo">Recentes</div>
-      <div id="lista-recentes"></div>
-    </div>
+    <details class="dica-dobra">
+      <summary>Atalho pelo Instagram</summary>
+      <p>No Instagram, toque em <b>Compartilhar</b> num perfil ou num reel e escolha <b>Transcritor</b>. Na galeria, compartilhe um vídeo com o <b>Transcritor</b> para transcrever na hora.</p>
+    </details>
     <div class="respiro"></div>
   </div>
 </section>
@@ -101,14 +82,13 @@
 <!-- ============ EXTRATOR DE ÁUDIO ============ -->
 <section id="v-descobrir" class="tela">
   <header class="topo">
-    <button class="icone" data-voltar type="button" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
-    <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg></span><div><b>Descobrir referências</b><small>Perfis de fora, conferidos no Instagram</small></div></div>
+        <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg></span><div><b>Descobrir referências</b><small>Perfis de fora, conferidos no Instagram</small></div></div>
     <span class="icone-vazio"></span>
   </header>
   <div class="rolagem">
     <form class="cartao" id="form-descobrir" style="margin-top:6px" autocomplete="off">
       <div class="rotulo" style="margin-top:2px">Nicho</div>
-      <div class="campo"><input id="in-nicho" type="text" placeholder="em português mesmo: posicionamento, branding…" enterkeyhint="search"></div>
+      <div class="campo"><input id="in-nicho" aria-label="Nicho" type="text" placeholder="ex.: posicionamento" enterkeyhint="search"></div>
       <div class="rotulo">Países <span id="n-paises"></span></div>
       <div class="atalhos-paises" id="atalhos-paises">
         <button type="button" data-preset="fortes">Mais fortes</button>
@@ -117,6 +97,7 @@
         <button type="button" data-preset="limpar">Limpar</button>
       </div>
       <div class="paises" id="paises"></div>
+      <button type="button" class="link" id="btn-mais-paises">Ver todos os países</button>
       <div class="rotulo">Tamanho</div>
       <div class="segmentos" id="seg-tamanho">
         <button type="button" data-t="0">Qualquer</button>
@@ -135,13 +116,13 @@
 
 <section id="v-headlines" class="tela">
   <header class="topo">
-    <button class="icone" data-voltar type="button" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
-    <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24"><path d="M5 5h14M5 10h10M5 15h14M5 20h8"/></svg></span><div><b>Banco de headlines</b><small id="hl-sub">Headline da capa + legenda, sem transcrever</small></div></div>
+        <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24"><path d="M5 5h14M5 10h10M5 15h14M5 20h8"/></svg></span><div><b>Banco de headlines</b><small id="hl-sub">Headline da capa + legenda, sem transcrever</small></div></div>
     <span class="icone-vazio"></span>
   </header>
   <div class="rolagem">
+    <button type="button" class="cartao acao-linha oculto" id="btn-hl-novo"><span class="dica-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Coletar outro perfil</b><small>Soma ao banco que você já tem</small></span></button>
     <form class="cartao" id="form-hl" style="margin-top:6px" autocomplete="off">
-      <div class="campo"><span class="arroba">@</span><input id="in-hl" type="text" autocapitalize="none" spellcheck="false" placeholder="perfil do instagram" enterkeyhint="go"></div>
+      <div class="campo"><span class="arroba">@</span><input id="in-hl" aria-label="Perfil do Instagram" type="text" autocapitalize="none" spellcheck="false" placeholder="perfil do instagram" enterkeyhint="go"></div>
       <div class="etqs" id="hl-atalhos"></div>
       <div class="rotulo">Quantos posts</div>
       <div class="segmentos" id="seg-hl-qtd">
@@ -164,23 +145,51 @@
       </div>
       <select id="sel-hl-perfil"></select>
     </div>
-    <div class="hl-barra" id="hl-mos-barra">
-      <span class="nota-descobrir" style="margin:0">Mosaicos:</span>
-      <div class="segmentos" id="seg-hl-mos">
-        <button type="button" data-m="3x3">3×3</button>
-        <button type="button" data-m="4x4">4×4</button>
-        <button type="button" data-m="5x4">5×4</button>
-      </div>
-    </div>
     <div id="hl-qualidade"></div>
     <div class="acoes-sessao" id="hl-acoes">
       <button class="secundario destaque" id="btn-hl-ia" type="button"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Exportar pacote</span></button>
       <button class="secundario" id="btn-hl-copiar" type="button"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg><span>Copiar lista</span></button>
     </div>
+    <details class="dica-dobra" id="hl-mos-barra"><summary>Opções do pacote</summary><div class="hl-barra" style="margin:0 0 14px">
+      <span class="nota-descobrir" style="margin:0">Grade dos mosaicos</span>
+      <div class="segmentos" id="seg-hl-mos">
+        <button type="button" data-m="3x3">3×3</button>
+        <button type="button" data-m="4x4">4×4</button>
+        <button type="button" data-m="5x4">5×4</button>
+      </div>
+    </div></details>
     <div id="lista-hl"></div>
     <div class="respiro"></div>
   </div>
 </section>
+
+<!-- ============ BIBLIOTECA ============ -->
+<section id="v-biblioteca" class="tela">
+  <header class="topo">
+    <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5a1 1 0 0 1 1-1h4v16H5a1 1 0 0 1-1-1zM9 4h4v16H9zM14 5.5l3.8-1 3.2 14.5-3.8 1z"/></svg></span><div><b>Biblioteca</b><small>O que você já coletou e acompanha</small></div></div>
+    <span class="icone-vazio"></span>
+  </header>
+  <div class="rolagem">
+    <div class="cartao" id="bib-resumo"></div>
+    <div id="bloco-acomp" class="recentes oculto">
+      <div class="secao-titulo" id="acomp-tit">Acompanhando</div>
+      <div id="lista-acomp"></div>
+    </div>
+    <div id="bloco-recentes" class="recentes oculto">
+      <div class="secao-titulo">Transcrições recentes</div>
+      <div id="lista-recentes"></div>
+    </div>
+    <p class="vazio-bib oculto" id="bib-vazio">Nada por aqui ainda. Busque um perfil na aba <b>Início</b>, colete headlines ou acompanhe perfis para eles aparecerem aqui.</p>
+    <div class="respiro"></div>
+  </div>
+</section>
+
+<nav class="abas" id="abas" aria-label="Seções do app">
+  <button type="button" data-aba="inicio" id="tab-inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Início</span></button>
+  <button type="button" data-aba="descobrir" id="btn-descobrir"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg><span>Descobrir</span></button>
+  <button type="button" data-aba="headlines" id="btn-headlines"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 10h10M5 15h14M5 20h8"/></svg><span>Headlines</span></button>
+  <button type="button" data-aba="biblioteca" id="btn-biblioteca"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5a1 1 0 0 1 1-1h4v16H5a1 1 0 0 1-1-1zM9 4h4v16H9zM14 5.5l3.8-1 3.2 14.5-3.8 1z"/></svg><span>Biblioteca</span></button>
+</nav>
 
 <section id="v-extrator" class="tela">
   <header class="topo">
