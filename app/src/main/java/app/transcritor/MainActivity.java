@@ -646,6 +646,48 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** Pedido HTTP genérico para as IAs (Gemini e Groq). Responde em window.httpResposta. */
+        @JavascriptInterface
+        public void http(int id, String metodo, String url, String cabecalhosJson, String corpo) {
+            new Thread(() -> {
+                int status = 0;
+                String resp;
+                try {
+                    if (url == null || !(url.startsWith("https://generativelanguage.googleapis.com/") || url.startsWith("https://api.groq.com/")))
+                        throw new Exception("endereço não permitido");
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(20000);
+                    c.setReadTimeout(120000);
+                    c.setRequestMethod("POST".equals(metodo) ? "POST" : "GET");
+                    try {
+                        JSONObject h = new JSONObject(cabecalhosJson == null || cabecalhosJson.isEmpty() ? "{}" : cabecalhosJson);
+                        java.util.Iterator<String> it = h.keys();
+                        while (it.hasNext()) { String k = it.next(); c.setRequestProperty(k, h.getString(k)); }
+                    } catch (Exception ignored) {
+                    }
+                    if ("POST".equals(metodo)) {
+                        c.setDoOutput(true);
+                        try (OutputStream out = c.getOutputStream()) {
+                            out.write((corpo == null ? "" : corpo).getBytes(StandardCharsets.UTF_8));
+                        }
+                    }
+                    status = c.getResponseCode();
+                    InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    ByteArrayOutputStream b = new ByteArrayOutputStream();
+                    if (in != null) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+                        in.close();
+                    }
+                    resp = b.toString("UTF-8");
+                } catch (Exception e) {
+                    resp = String.valueOf(e.getMessage());
+                }
+                js("window.httpResposta && window.httpResposta(" + id + "," + status + "," + JSONObject.quote(resp) + ")");
+            }).start();
+        }
+
         /** Lista os modelos que a chave do Groq pode usar. Responde em window.groqResposta. */
         @JavascriptInterface
         public void groqModelos(int id, String chave) {

@@ -15,7 +15,7 @@ const cdn = (u) => (u ? '/cdn?u=' + encodeURIComponent(u) : '');
 // ---------- preferências ----------
 function ler(k, padrao) { try { const v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch (e) { return padrao; } }
 function gravar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-const pref = Object.assign({ qtd: 9, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
+const pref = Object.assign({ gemini: '', qtd: 9, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
 const turboLigado = () => !!(pref.turbo && pref.chave && A.groq);
 
 const nomeArq = (v) => (v && v.arquivo ? (typeof v.arquivo === 'string' ? v.arquivo : v.arquivo.nome) : '');
@@ -120,6 +120,7 @@ function pintarAjustes() {
   $('#chk-texto').checked = !!pref.lerTexto;
   $('#chk-turbo').checked = !!pref.turbo;
   $('#in-chave').value = pref.chave || '';
+  $('#in-gemini').value = pref.gemini || '';
   $('#bloco-chave').classList.toggle('oculto', !pref.turbo);
   $('#mem-info').textContent = `${Object.keys(memoria).length} vídeos na memória · o arquivo leva os ${pref.limite} mais recentes`;
   $('#chk-gpu').checked = !!pref.gpu;
@@ -145,6 +146,28 @@ $('#btn-colar-chave').addEventListener('click', () => {
   const t = (A.colar ? A.colar() : '').trim();
   if (!/^gsk_/.test(t)) return aviso('Copie a chave no site do Groq (começa com gsk_)');
   pref.chave = t; salvarPref(); pintarAjustes(); aviso('Chave salva ⚡');
+});
+$('#in-gemini').addEventListener('change', (e) => { pref.gemini = e.target.value.trim(); modelosGemini = null; salvarPref(); aviso(pref.gemini ? 'Chave do Gemini salva' : 'Chave do Gemini apagada'); });
+$('#btn-colar-gemini').addEventListener('click', () => {
+  const t = (A.colar ? A.colar() : '').trim();
+  if (!t) return aviso('Nada copiado');
+  $('#in-gemini').value = t; pref.gemini = t; modelosGemini = null; salvarPref(); aviso('Chave do Gemini salva');
+});
+$('#btn-criar-gemini').addEventListener('click', () => A.abrirLink('https://aistudio.google.com/apikey'));
+$('#btn-testar-gemini').addEventListener('click', async () => {
+  const t = $('#txt-teste-gemini'), b = $('#btn-testar-gemini');
+  const chave = $('#in-gemini').value.trim();
+  if (!chave) { t.className = 'erro'; t.textContent = 'Cole a chave primeiro'; return; }
+  if (!A.http) { t.className = 'erro'; t.textContent = 'Só funciona no app'; return; }
+  pref.gemini = chave; modelosGemini = null; salvarPref();
+  b.disabled = true; t.className = ''; t.textContent = 'Testando…'; A.toque();
+  try {
+    const j = await geminiChat('Responda em JSON.', 'Responda {"ok":true}');
+    t.className = j ? 'ok' : 'erro'; t.textContent = j ? `Funcionando ✓ (${modelosGemini[0]})` : 'Resposta estranha';
+  } catch (e) {
+    t.className = 'erro';
+    t.textContent = e instanceof ErroChave ? 'Chave recusada. Confira se copiou inteira.' : 'Falhou: ' + ((e && e.message) || '').slice(0, 70);
+  } finally { b.disabled = false; }
 });
 $('#btn-testar-chave').addEventListener('click', async () => {
   const t = $('#txt-teste-chave'), b = $('#btn-testar-chave');
@@ -1400,8 +1423,8 @@ function pintarDescPref() {
   }));
   $('#n-paises').textContent = descPref.paises.length ? `· ${descPref.paises.length}` : '';
   $$('#seg-tamanho button').forEach((b) => b.classList.toggle('sel', +b.dataset.t === descPref.min));
-  $('#nota-descobrir').textContent = pref.chave && A.groqChat ? ''
-    : 'Dica: com a chave do Groq (Ajustes › Modo turbo) a IA sugere os perfis por nicho. Sem ela, eu procuro só pela busca do Instagram, que funciona melhor com termos em inglês.';
+  $('#nota-descobrir').textContent = temIA() ? `IA: ${pref.gemini && A.http ? 'Gemini' : 'Groq'}`
+    : 'Dica: com a chave do Gemini ou do Groq (em Ajustes) a IA sugere os perfis e traduz o nicho. Sem ela, eu procuro só pela busca do Instagram, que funciona melhor com termos em inglês.';
 }
 $$('#atalhos-paises [data-preset]').forEach((b) => b.addEventListener('click', () => { descPref.paises = PRESETS[b.dataset.preset].slice(); gravar('descPref', descPref); pintarDescPref(); A.toque(); }));
 $$('#seg-tamanho button').forEach((b) => b.addEventListener('click', () => { descPref.min = +b.dataset.t; gravar('descPref', descPref); pintarDescPref(); pintarAchados(); A.toque(); }));
@@ -1460,6 +1483,53 @@ async function groqChat(msgs) {
   }
   throw new Error(ultimo || 'sem resposta');
 }
+// ---- Gemini (Google) ----
+const httpPend = new Map();
+let httpSeq = 0;
+window.httpResposta = (id, status, corpo) => { const p = httpPend.get(id); if (p) { httpPend.delete(id); p({ status, corpo }); } };
+const pedirHttp = (metodo, url, corpo) => new Promise((ok) => { const id = ++httpSeq; httpPend.set(id, ok); A.http(id, metodo, url, '{"Content-Type":"application/json"}', corpo || ''); });
+const GEM = 'https://generativelanguage.googleapis.com/v1beta/';
+let modelosGemini = null;
+async function escolherGemini() {
+  if (modelosGemini) return modelosGemini;
+  const r = await pedirHttp('GET', GEM + 'models?pageSize=200&key=' + encodeURIComponent(pref.gemini));
+  if (r.status === 400 || r.status === 401 || r.status === 403) throw new ErroChave();
+  let ms = [];
+  try { ms = (JSON.parse(r.corpo).models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => m.name.replace(/^models\//, '')); } catch (e) {}
+  const ver = (n) => { const m = n.match(/gemini-(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : 0; };
+  const bons = ms.filter((n) => /^gemini-/.test(n) && /flash/.test(n) && !/image|tts|live|audio|embedding|thinking|exp/.test(n));
+  bons.sort((a, b) => ver(b) - ver(a) || (/lite/.test(a) - /lite/.test(b)) || (/preview/.test(a) - /preview/.test(b)));
+  modelosGemini = (bons.length ? bons : ['gemini-flash-latest']).slice(0, 3);
+  return modelosGemini;
+}
+async function geminiChat(sistema, pedido) {
+  let ultimo = '';
+  for (const m of await escolherGemini()) {
+    const corpo = { systemInstruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: pedido }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 6000, responseMimeType: 'application/json' } };
+    const r = await pedirHttp('POST', GEM + 'models/' + m + ':generateContent?key=' + encodeURIComponent(pref.gemini), JSON.stringify(corpo));
+    if (r.status === 401 || r.status === 403) throw new ErroChave();
+    if (r.status === 200) {
+      let txt = '';
+      try { txt = (JSON.parse(r.corpo).candidates[0].content.parts || []).map((p) => p.text || '').join(''); } catch (e) {}
+      const j = jsonDoTexto(txt);
+      if (j) return j;
+      ultimo = `${m}: resposta fora do formato`;
+      continue;
+    }
+    let msg = r.corpo; try { msg = JSON.parse(r.corpo).error.message; } catch (e) {}
+    ultimo = `${m}: ${r.status} ${msg}`.slice(0, 160);
+    if (r.status === 429) await dormir(3000);
+  }
+  throw new Error(ultimo || 'sem resposta');
+}
+const temIA = () => !!((pref.gemini && A.http) || (pref.chave && A.groqChat));
+async function iaChat(sistema, pedido) {
+  if (pref.gemini && A.http) {
+    try { return await geminiChat(sistema, pedido); }
+    catch (e) { if (!(pref.chave && A.groqChat)) throw e; }
+  }
+  return groqChat([{ role: 'system', content: sistema }, { role: 'user', content: pedido }]);
+}
 async function sugerirComIA(nicho, paises) {
   const lista = paises.map((c) => paisDe(c)).filter(Boolean);
   const porPais = lista.length <= 2 ? 8 : lista.length <= 4 ? 5 : lista.length <= 6 ? 4 : 3;
@@ -1468,10 +1538,7 @@ Países: ${lista.map((p) => `${p[3]} (código ${p[0]})`).join(', ')}.
 Para cada país, liste ${porPais} perfis REAIS e ATIVOS no Instagram, criadores ou marcas, que sejam os maiores e mais influentes nesse nicho naquele país, com Reels e carrosséis fortes. Podem postar no idioma do país ou em inglês. Não invente: se não tiver certeza do @ exato, deixe de fora.
 Responda só com JSON neste formato:
 {"termos":["3 a 5 termos de busca para o nicho, em inglês e nos idiomas dos países"],"perfis":[{"usuario":"nome de usuário sem @","pais":"código do país da lista","temas":["2 a 4 temas que ele aborda, em português"],"motivo":"por que é referência, em português, até 15 palavras"}]}`;
-  return groqChat([
-    { role: 'system', content: 'Você conhece bem criadores de conteúdo e marcas internacionais no Instagram. Responde sempre em JSON válido.' },
-    { role: 'user', content: pedido },
-  ]);
+  return iaChat('Você conhece bem criadores de conteúdo e marcas internacionais no Instagram. Responde sempre em JSON válido.', pedido);
 }
 const usuarioValido = (u) => /^[a-z0-9._]{2,30}$/.test(u);
 // abre o perfil na página escondida só para ler os números
@@ -1599,7 +1666,7 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
   const candidatos = new Map();
   try {
     let termos = [];
-    if (pref.chave && A.groqChat) {
+    if (temIA()) {
       statusDesc('Pedindo sugestões à IA…', true);
       try {
         const r = await sugerirComIA(nicho, descPref.paises);
@@ -1609,8 +1676,8 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
           if (usuarioValido(u) && !candidatos.has(u)) candidatos.set(u, { usuario: u, pais: String(p.pais || '').toLowerCase(), motivo: p.motivo || '', temas: Array.isArray(p.temas) ? p.temas.slice(0, 4).map(String) : [] });
         }
       } catch (e2) {
-        aviso(e2 instanceof ErroChave ? 'A chave do Groq foi recusada. Vou só pela busca do Instagram.' : 'A IA não respondeu. Vou só pela busca do Instagram.');
-        if (!(e2 instanceof ErroChave)) $('#nota-descobrir').textContent = 'Motivo do Groq: ' + ((e2 && e2.message) || 'sem resposta');
+        aviso(e2 instanceof ErroChave ? 'A chave da IA foi recusada. Vou só pela busca do Instagram.' : 'A IA não respondeu. Vou só pela busca do Instagram.');
+        if (!(e2 instanceof ErroChave)) $('#nota-descobrir').textContent = 'Motivo: ' + ((e2 && e2.message) || 'sem resposta');
       }
     }
     if (!termos.length) termos = [nicho];

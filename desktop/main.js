@@ -215,6 +215,14 @@ const assinc = {
     const r = await groqHttp('https://api.groq.com/openai/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + chave, 'Content-Type': 'application/json' }, body: corpo });
     jsApp(`window.groqResposta && window.groqResposta(${+id},${r.status},${q(r.corpo)})`);
   },
+  http: async (id, metodo, url, cab, corpo) => {
+    let r = { status: 0, corpo: 'endereço não permitido' };
+    if (/^https:\/\/(generativelanguage\.googleapis\.com|api\.groq\.com)\//.test(url)) {
+      let h = {}; try { h = JSON.parse(cab || '{}'); } catch (e) {}
+      r = await groqHttp(url, metodo === 'POST' ? { method: 'POST', headers: h, body: corpo } : { headers: h });
+    }
+    jsApp(`window.httpResposta && window.httpResposta(${+id},${r.status},${q(r.corpo)})`);
+  },
   groqModelos: async (id, chave) => {
     const r = await groqHttp('https://api.groq.com/openai/v1/models', { headers: { Authorization: 'Bearer ' + chave } });
     jsApp(`window.groqResposta && window.groqResposta(${+id},${r.status},${q(r.corpo)})`);
