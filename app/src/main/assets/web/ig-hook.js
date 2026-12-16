@@ -151,7 +151,31 @@
       s[i].__tcLido = 1;
       envia(s[i].textContent || '');
     }
+    varreDom();
   };
+  // reserva: lê os posts direto da grade da página (quando os dados não chegam pelas respostas)
+  function varreDom() {
+    try {
+      var dono = (location.pathname.match(/^\/([A-Za-z0-9._]+)\/?(?:reels\/?)?$/) || [])[1];
+      if (!dono || /^(explore|accounts|direct|p|reel|reels|stories)$/.test(dono)) return;
+      var as = document.querySelectorAll('main a[href*="/p/"], main a[href*="/reel/"]');
+      var m = [];
+      for (var i = 0; i < as.length; i++) {
+        var a = as[i];
+        if (a.__tcDom) continue;
+        var h = a.getAttribute('href') || '';
+        var mm = h.match(/\/(p|reel)\/([A-Za-z0-9_-]{5,})/);
+        if (!mm) continue;
+        a.__tcDom = 1;
+        var img = a.querySelector('img');
+        var rot = (a.innerHTML.match(/aria-label="([^"]+)"/g) || []).join(' ');
+        var carr = /carross|carousel|sidecar/i.test(rot);
+        var vid = !carr && (mm[1] === 'reel' || /clip|reel|v[ií]deo|video/i.test(rot));
+        m.push({ codigo: mm[2], thumb: img ? img.currentSrc || img.src : null, capa: null, ehVideo: vid, ehCarrossel: carr, dono: dono.toLowerCase(), descricao: '', dom: true });
+      }
+      if (m.length) IGPonte.dados(JSON.stringify({ m: m, u: [] }));
+    } catch (e) {}
+  }
   window.__tcEstado = function () {
     try {
       IGPonte.estado(JSON.stringify({

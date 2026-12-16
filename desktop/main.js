@@ -26,6 +26,14 @@ const limparNome = (n) => String(n || 'arquivo').replace(/[\\/:*?"<>|]/g, '_');
 function jsApp(codigo) { try { vApp && vApp.webContents.executeJavaScript(codigo, true).catch(() => {}); } catch (e) {} }
 function jsIg(codigo) { try { vIg && vIg.webContents.executeJavaScript(codigo, true).catch(() => {}); } catch (e) {} }
 const q = (x) => JSON.stringify(x == null ? '' : String(x));
+// registro para diagnóstico: Downloads/Transcritor/diagnostico.txt
+let logArq = null;
+function log(...a) {
+  try {
+    if (!logArq) { logArq = path.join(pastaSaida(), 'diagnostico.txt'); fs.writeFileSync(logArq, `Transcritor PC ${app.getVersion()} · Electron ${process.versions.electron} · ${new Date().toISOString()}\n`); }
+    fs.appendFileSync(logArq, new Date().toISOString().slice(11, 19) + ' ' + a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ').slice(0, 600) + '\n');
+  } catch (e) {}
+}
 
 const CABECALHOS = {
   'Access-Control-Allow-Origin': '*',
@@ -70,14 +78,17 @@ function servidor() {
 // ---------- janela ----------
 function ajustar() {
   const [w, h] = janela.getContentSize();
-  vApp.setBounds({ x: 0, y: 0, width: w, height: h });
+  vApp.setBounds(igVisivel ? { x: 0, y: 0, width: 0, height: 0 } : { x: 0, y: 0, width: w, height: h });
   vIg.setBounds({ x: 0, y: 0, width: w, height: h });
 }
 function mostrarIg(sim) {
   igVisivel = !!sim;
-  vApp.setVisible(!sim);
-  if (sim) { janela.contentView.removeChildView(vIg); janela.contentView.addChildView(vIg); vIg.webContents.focus(); }
-  else { janela.contentView.removeChildView(vIg); janela.contentView.addChildView(vIg, 0); vApp.webContents.focus(); jsApp(`window.aoEntrar && window.aoEntrar(${logadoCache})`); }
+  log('mostrarIg', igVisivel);
+  try {
+    const [w, h] = janela.getContentSize();
+    if (sim) { vApp.setBounds({ x: 0, y: 0, width: 0, height: 0 }); vIg.setBounds({ x: 0, y: 0, width: w, height: h }); vIg.webContents.focus(); }
+    else { vApp.setBounds({ x: 0, y: 0, width: w, height: h }); vApp.webContents.focus(); jsApp(`window.aoEntrar && window.aoEntrar(${logadoCache})`); }
+  } catch (e) { log('erro mostrarIg', String(e && e.stack)); }
   vIg.webContents.setAudioMuted(!sim);
   menu();
   janela.setTitle(sim ? 'Instagram · aperte Esc para voltar ao Transcritor' : 'Transcritor');
@@ -85,7 +96,13 @@ function mostrarIg(sim) {
 function menu() {
   const itens = igVisivel
     ? [{ label: '← Voltar ao Transcritor (Esc)', click: () => mostrarIg(false) }]
-    : [{ label: 'Transcritor', submenu: [{ label: 'Abrir pasta Downloads › Transcritor', click: () => shell.openPath(pastaSaida()) }, { role: 'toggleDevTools', label: 'Ferramentas' }, { type: 'separator' }, { role: 'quit', label: 'Sair' }] }];
+    : [{ label: 'Transcritor', submenu: [
+      { label: 'Abrir pasta Downloads › Transcritor', click: () => shell.openPath(pastaSaida()) },
+      { label: 'Mostrar a página do Instagram', click: () => mostrarIg(true) },
+      { label: 'Gravar diagnóstico do Instagram', click: () => diagnostico() },
+      { label: 'Ferramentas do app', click: () => vApp.webContents.openDevTools({ mode: 'detach' }) },
+      { label: 'Ferramentas do Instagram', click: () => vIg.webContents.openDevTools({ mode: 'detach' }) },
+      { type: 'separator' }, { role: 'quit', label: 'Sair' }] }];
   Menu.setApplicationMenu(Menu.buildFromTemplate(itens));
 }
 async function conferirLogin() {
@@ -97,6 +114,13 @@ async function conferirLogin() {
   } catch (e) {}
 }
 let aguardandoLogin = false;
+async function diagnostico() {
+  try {
+    const r = await vIg.webContents.executeJavaScript(`JSON.stringify({url: location.href, vis: document.visibilityState, hook: !!window.__tc, scripts: document.querySelectorAll('script[type="application/json"]').length, linksPosts: document.querySelectorAll('a[href*="/p/"],a[href*="/reel/"]').length, w: innerWidth, h: innerHeight, texto: (document.body && document.body.innerText || '').slice(0, 300)})`, true);
+    log('diagnostico', r);
+    assinc.aviso('Diagnóstico gravado em Downloads › Transcritor › diagnostico.txt');
+  } catch (e) { log('erro diagnostico', String(e)); }
+}
 
 function criar() {
   igSessao = session.fromPartition('persist:instagram');
@@ -112,7 +136,10 @@ function criar() {
   janela.on('closed', () => app.quit());
   vIg.webContents.setAudioMuted(true);
   vIg.webContents.on('before-input-event', (e, i) => { if (i.type === 'keyDown' && i.key === 'Escape' && igVisivel) { e.preventDefault(); mostrarIg(false); } });
-  vIg.webContents.on('did-finish-load', () => jsIg(gancho + ';window.__tcVarre&&__tcVarre();window.__tcEstado&&__tcEstado();'));
+  vIg.webContents.on('did-finish-load', () => { log('ig carregou', vIg.webContents.getURL()); jsIg(gancho + ';window.__tcVarre&&__tcVarre();window.__tcEstado&&__tcEstado();'); });
+  vIg.webContents.on('did-fail-load', (e, cod, desc, url) => log('ig falhou', cod, desc, url));
+  vIg.webContents.on('console-message', (e) => { try { const lv = e.level || ''; if (/error|warn/.test(String(lv)) || /tc|IGPonte/.test(String(e.message))) log('ig console', String(lv), String(e.message).slice(0, 300)); } catch (x) {} });
+  vIg.webContents.on('render-process-gone', (e, d) => log('ig caiu', d));
   vIg.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
   vApp.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
   vApp.webContents.on('before-input-event', (e, i) => { if (i.type === 'keyDown' && i.key === 'Escape') jsApp('window.voltar && window.voltar()'); });
@@ -123,7 +150,9 @@ function criar() {
 }
 
 // ---------- ponte da página do Instagram ----------
+const contagem = { dados: 0, m: 0, u: 0 };
 ipcMain.on('ig', (e, tipo, a, b, c) => {
+  if (tipo === 'dados') { contagem.dados++; try { const d = JSON.parse(a); contagem.m += (d.m || []).length; contagem.u += (d.u || []).length; if (contagem.dados <= 30 || contagem.dados % 20 === 0) log('dados', { n: contagem.dados, m: (d.m || []).length, u: (d.u || []).length, dom: (d.m || []).some((x) => x.dom) }); } catch (err) {} }
   if (tipo === 'dados') jsApp(`window.igDados && window.igDados(${q(a)})`);
   else if (tipo === 'estado') jsApp(`window.igEstadoPagina && window.igEstadoPagina(${q(a)})`);
   else if (tipo === 'resposta') jsApp(`window.igResposta && window.igResposta(${+a},${+b},${q(c)})`);
@@ -233,8 +262,11 @@ const assinc = {
     jsApp(`window.aoOcr && window.aoOcr(${+id},${q(texto.trim())})`);
   },
 };
-ipcMain.on('assinc', (e, nome, args) => { try { assinc[nome] && Promise.resolve(assinc[nome](...(args || []))).catch(() => {}); } catch (err) {} });
+ipcMain.on('assinc', (e, nome, args) => {
+  if (/^ig|entrar|sair/.test(nome)) log('chamada', nome, nome === 'igFetch' ? '' : (args || []).map(String).join(' ').slice(0, 120));
+  try { assinc[nome] && Promise.resolve(assinc[nome](...(args || []))).catch((err) => log('erro', nome, String(err && err.stack))); } catch (err) { log('erro', nome, String(err && err.stack)); }
+});
 
 app.whenReady().then(() => { servidor(); criar(); });
 app.on('window-all-closed', () => app.quit());
-process.on('uncaughtException', (e) => { try { dialog.showErrorBox('Transcritor', String(e && e.stack || e)); } catch (x) {} });
+process.on('uncaughtException', (e) => { log('exceção', String(e && e.stack || e)); try { dialog.showErrorBox('Transcritor', String(e && e.stack || e)); } catch (x) {} });

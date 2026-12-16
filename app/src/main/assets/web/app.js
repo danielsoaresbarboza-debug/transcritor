@@ -289,7 +289,7 @@ window.igDados = (t) => {
   for (const m of d.m || []) {
     const a = cap.midias.get(m.codigo) || {};
     const pagAntes = a.paginas;
-    for (const k in m) if (m[k] != null && m[k] !== '' && k !== 'ehVideo' && k !== 'ehCarrossel' && k !== 'paginas') a[k] = m[k];
+    for (const k in m) if (m[k] != null && m[k] !== '' && k !== 'ehVideo' && k !== 'ehCarrossel' && k !== 'paginas' && !(m.dom && a[k] != null)) a[k] = m[k];
     if (m.paginas && m.paginas.length && (!pagAntes || m.paginas.length >= pagAntes.length)) a.paginas = m.paginas;
     a.ehCarrossel = !!(a.ehCarrossel || m.ehCarrossel);
     a.ehVideo = !a.ehCarrossel && !!(a.ehVideo || m.ehVideo);
