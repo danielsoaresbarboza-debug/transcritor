@@ -9,6 +9,9 @@ on:
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -32,6 +35,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: |
           npm install --no-audit --no-fund
+          npm pkg set version=1.0.${{ github.run_number }}
           npx electron-builder --win nsis portable --publish never
 
       - uses: actions/upload-artifact@v4
@@ -39,3 +43,14 @@ jobs:
           name: Transcritor-PC
           path: |
             desktop/dist/*.exe
+
+      - name: Publicar (sem virar a versão principal do Android)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pc-1.0.${{ github.run_number }}
+          name: Transcritor para PC 1.0.${{ github.run_number }}
+          prerelease: true
+          make_latest: false
+          body: |
+            Versão para Windows. Baixe o **Transcritor-Setup** (instala) ou o **portátil** (abre sem instalar).
+          files: desktop/dist/*.exe
