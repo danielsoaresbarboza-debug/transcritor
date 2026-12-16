@@ -65,7 +65,7 @@
 
     <button type="button" class="cartao arquivo-cta descobrir-cta" id="btn-descobrir">
       <span class="dica-ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg></span>
-      <span><b>Descobrir referências gringas</b><small>Diga o nicho e veja perfis dos EUA e da Europa, já com os números.</small></span>
+      <span><b>Descobrir referências gringas</b><small>Escolha o nicho e os países e veja os maiores perfis, já com os números.</small></span>
       <svg class="seta-d" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
     </button>
 
@@ -103,12 +103,14 @@
     <form class="cartao" id="form-descobrir" style="margin-top:6px" autocomplete="off">
       <div class="rotulo" style="margin-top:2px">Nicho</div>
       <div class="campo"><input id="in-nicho" type="text" placeholder="ex.: branding, oratória, IA para criadores" enterkeyhint="search"></div>
-      <div class="rotulo">De onde</div>
-      <div class="segmentos" id="seg-regiao">
-        <button type="button" data-r="eua">EUA</button>
-        <button type="button" data-r="europa">Europa</button>
-        <button type="button" data-r="ambos">Os dois</button>
+      <div class="rotulo">Países <span id="n-paises"></span></div>
+      <div class="atalhos-paises" id="atalhos-paises">
+        <button type="button" data-preset="fortes">Mais fortes</button>
+        <button type="button" data-preset="europa">Europa</button>
+        <button type="button" data-preset="americas">Américas</button>
+        <button type="button" data-preset="limpar">Limpar</button>
       </div>
+      <div class="paises" id="paises"></div>
       <div class="rotulo">Tamanho</div>
       <div class="segmentos" id="seg-tamanho">
         <button type="button" data-t="0">Qualquer</button>

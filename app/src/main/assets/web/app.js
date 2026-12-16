@@ -1369,17 +1369,41 @@ $('#btn-pacote').addEventListener('click', exportarPacote);
 $('#btn-motor').addEventListener('click', levarAoMotor);
 
 // ---------- descobrir referências gringas ----------
-let descPref = ler('descPref', { regiao: 'ambos', min: 10000 });
+const PAISES = [
+  ['us', '🇺🇸', 'EUA', 'United States'], ['ca', '🇨🇦', 'Canadá', 'Canada'], ['gb', '🇬🇧', 'Reino Unido', 'United Kingdom'],
+  ['de', '🇩🇪', 'Alemanha', 'Germany'], ['fr', '🇫🇷', 'França', 'France'], ['es', '🇪🇸', 'Espanha', 'Spain'],
+  ['it', '🇮🇹', 'Itália', 'Italy'], ['pt', '🇵🇹', 'Portugal', 'Portugal'], ['nl', '🇳🇱', 'Holanda', 'Netherlands'],
+  ['se', '🇸🇪', 'Suécia', 'Sweden'], ['ch', '🇨🇭', 'Suíça', 'Switzerland'], ['au', '🇦🇺', 'Austrália', 'Australia'],
+  ['mx', '🇲🇽', 'México', 'Mexico'], ['ar', '🇦🇷', 'Argentina', 'Argentina'], ['jp', '🇯🇵', 'Japão', 'Japan'],
+  ['kr', '🇰🇷', 'Coreia do Sul', 'South Korea'], ['in', '🇮🇳', 'Índia', 'India'], ['tr', '🇹🇷', 'Turquia', 'Turkey'],
+  ['ae', '🇦🇪', 'Emirados', 'United Arab Emirates'], ['br', '🇧🇷', 'Brasil', 'Brazil'],
+];
+const PRESETS = {
+  fortes: ['us', 'gb', 'ca', 'de', 'fr', 'es', 'it', 'au'],
+  europa: ['gb', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'se', 'ch'],
+  americas: ['us', 'ca', 'mx', 'ar'],
+  limpar: [],
+};
+const paisDe = (c) => PAISES.find((p) => p[0] === String(c || '').toLowerCase());
+let descPref = ler('descPref', {});
+if (!Array.isArray(descPref.paises)) descPref.paises = ['us', 'gb', 'ca', 'de', 'fr', 'es', 'pt'];
+if (descPref.min == null) descPref.min = 10000;
 let descobrindo = false, pararDesc = false;
 let descAchados = ler('descUltimo', { nicho: '', lista: [] }).lista || [];
 const MODELOS_CHAT = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant'];
 function pintarDescPref() {
-  $$('#seg-regiao button').forEach((b) => b.classList.toggle('sel', b.dataset.r === descPref.regiao));
+  $('#paises').innerHTML = PAISES.map(([c, f, n]) => `<button type="button" data-pais="${c}" class="${descPref.paises.includes(c) ? 'sel' : ''}">${f} ${n}</button>`).join('');
+  $$('#paises [data-pais]').forEach((b) => (b.onclick = () => {
+    const c = b.dataset.pais;
+    descPref.paises = descPref.paises.includes(c) ? descPref.paises.filter((x) => x !== c) : [...descPref.paises, c];
+    gravar('descPref', descPref); A.toque(); pintarDescPref();
+  }));
+  $('#n-paises').textContent = descPref.paises.length ? `· ${descPref.paises.length}` : '';
   $$('#seg-tamanho button').forEach((b) => b.classList.toggle('sel', +b.dataset.t === descPref.min));
   $('#nota-descobrir').textContent = pref.chave && A.groqChat ? ''
     : 'Dica: com a chave do Groq (Ajustes › Modo turbo) a IA sugere os perfis por nicho. Sem ela, eu procuro só pela busca do Instagram, que funciona melhor com termos em inglês.';
 }
-$$('#seg-regiao button').forEach((b) => b.addEventListener('click', () => { descPref.regiao = b.dataset.r; gravar('descPref', descPref); pintarDescPref(); A.toque(); }));
+$$('#atalhos-paises [data-preset]').forEach((b) => b.addEventListener('click', () => { descPref.paises = PRESETS[b.dataset.preset].slice(); gravar('descPref', descPref); pintarDescPref(); A.toque(); }));
 $$('#seg-tamanho button').forEach((b) => b.addEventListener('click', () => { descPref.min = +b.dataset.t; gravar('descPref', descPref); pintarDescPref(); pintarAchados(); A.toque(); }));
 $('#btn-descobrir').addEventListener('click', () => {
   A.toque(); pintarDescPref();
@@ -1403,11 +1427,14 @@ async function groqChat(msgs) {
   }
   throw new Error('a IA não respondeu (' + ultimo + ')');
 }
-async function sugerirComIA(nicho, regiao) {
-  const onde = { eua: 'dos Estados Unidos', europa: 'da Europa (Reino Unido, Irlanda, Alemanha, França, Espanha, Itália, Holanda, países nórdicos…)', ambos: 'dos Estados Unidos e da Europa' }[regiao];
-  const pedido = `Nicho: "${nicho}". Liste 18 perfis REAIS e ATIVOS no Instagram, de criadores ou marcas ${onde}, que são referência nesse nicho e fazem Reels e carrosséis fortes. Prefira quem posta em inglês. Misture perfis grandes e médios. Não invente: se não tiver certeza do @ exato, deixe de fora.
+async function sugerirComIA(nicho, paises) {
+  const lista = paises.map((c) => paisDe(c)).filter(Boolean);
+  const porPais = lista.length <= 2 ? 8 : lista.length <= 4 ? 5 : lista.length <= 7 ? 4 : 3;
+  const pedido = `Nicho: "${nicho}".
+Países: ${lista.map((p) => `${p[3]} (código ${p[0]})`).join(', ')}.
+Para cada país, liste ${porPais} perfis REAIS e ATIVOS no Instagram, criadores ou marcas, que sejam os maiores e mais influentes nesse nicho naquele país, com Reels e carrosséis fortes. Podem postar no idioma do país ou em inglês. Não invente: se não tiver certeza do @ exato, deixe de fora.
 Responda só com JSON neste formato:
-{"termos":["3 a 5 termos de busca em inglês para esse nicho"],"perfis":[{"usuario":"nome de usuário sem @","pais":"país","motivo":"por que é referência, em português, até 15 palavras"}]}`;
+{"termos":["3 a 5 termos de busca para o nicho, em inglês e nos idiomas dos países"],"perfis":[{"usuario":"nome de usuário sem @","pais":"código do país da lista","temas":["2 a 4 temas que ele aborda, em português"],"motivo":"por que é referência, em português, até 15 palavras"}]}`;
   return groqChat([
     { role: 'system', content: 'Você conhece bem criadores de conteúdo e marcas internacionais no Instagram. Responde sempre em JSON válido.' },
     { role: 'user', content: pedido },
@@ -1421,16 +1448,17 @@ function espiarPerfil(nome) {
     A.igAbrir(`https://www.instagram.com/${nome}/`);
     const t0 = Date.now();
     let u = null;
-    while (Date.now() - t0 < 10000) {
+    const posts = () => [...cap.midias.values()].filter((m) => m.dono && m.dono.toLowerCase() === nome && (m.ehVideo || m.ehCarrossel));
+    while (Date.now() - t0 < 11000) {
       await dormir(900);
       A.igPedirEstado();
       u = cap.usuarios.get(nome);
-      if (u && (u.seguidores != null || u.totalPosts != null)) break;
+      if (u && (u.seguidores != null || u.totalPosts != null) && (posts().length >= 9 || Date.now() - t0 > 6000)) break;
       const err = Date.now() - t0 > 3500 ? erroDaPagina(cap.estado) : null;
       if (err instanceof ErroLogin || err instanceof ErroLimite) throw err;
       if (err) return null;
     }
-    return u && (u.seguidores != null || u.bio || u.full_name) ? { ...u } : null;
+    return u && (u.seguidores != null || u.bio || u.full_name) ? { ...u, posts: posts().map(paraItem) } : null;
   });
 }
 // busca do Instagram por palavra-chave: junta os donos dos posts que aparecem
@@ -1451,6 +1479,26 @@ function buscaInstagram(termo) {
     return [...peso.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 8);
   });
 }
+// lê os primeiros posts do perfil e diz onde ele é mais forte
+function forcaDoPerfil(posts) {
+  if (!posts || !posts.length) return null;
+  const vids = posts.filter((v) => !ehCarr(v)), carrs = posts.filter(ehCarr);
+  const mv = mediana(vids.map((v) => v.views)), lv = mediana(vids.map((v) => v.curtidas)), lc = mediana(carrs.map((v) => v.curtidas));
+  let forte = '';
+  if (vids.length >= 2 && carrs.length >= 2 && lv && lc) forte = lv >= lc * 1.2 ? 'vídeo' : lc >= lv * 1.2 ? 'carrossel' : 'equilibrado';
+  else if (vids.length >= posts.length * 0.8) forte = 'vídeo (quase só posta vídeo)';
+  else if (carrs.length >= posts.length * 0.8) forte = 'carrossel (quase só posta carrossel)';
+  const topV = vids.filter((v) => v.views).sort((a, b) => b.views - a.views)[0];
+  const tops = posts.slice().sort((a, b) => (b.views || b.curtidas * 30 || 0) - (a.views || a.curtidas * 30 || 0)).slice(0, 3);
+  const tags = {};
+  posts.forEach((v) => hashtagsDe(v.descricao).forEach((h) => { const k = h.toLowerCase(); tags[k] = (tags[k] || 0) + 1; }));
+  return {
+    lidos: posts.length, videos: vids.length, carrosseis: carrs.length,
+    medViews: mv, medCurtV: lv, medCurtC: lc, forte, topViews: topV ? topV.views : null,
+    tops: tops.map((v) => ({ thumb: v.thumb, rot: v.views ? fmtNum(v.views) + ' views' : v.curtidas ? fmtNum(v.curtidas) + ' curt.' : '', codigo: v.codigo, carr: ehCarr(v) })),
+    hashtags: Object.entries(tags).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0]),
+  };
+}
 function statusDesc(t, girando) {
   const el = $('#desc-status');
   el.classList.toggle('oculto', !t);
@@ -1465,9 +1513,15 @@ function pintarAchados() {
     const u = c.info, k = c.usuario;
     return `<div class="desc-perfil">
       <div class="topo-p">${u.foto ? `<img src="${cdn(u.foto)}" alt="">` : '<span class="sem"></span>'}
-        <div><b>@${esc(k)}${u.verificado ? ' ✓' : ''}</b><small>${[u.full_name, u.seguidores != null ? fmtNum(u.seguidores) + ' seguidores' : '', u.totalPosts != null ? fmtNum(u.totalPosts) + ' posts' : '', c.pais].filter(Boolean).map(esc).join(' · ')}</small></div></div>
+        <div><b>${paisDe(c.pais) ? paisDe(c.pais)[1] + ' ' : ''}@${esc(k)}${u.verificado ? ' ✓' : ''}</b><small>${[u.full_name, u.seguidores != null ? fmtNum(u.seguidores) + ' seguidores' : '', u.totalPosts != null ? fmtNum(u.totalPosts) + ' posts' : '', paisDe(c.pais) ? paisDe(c.pais)[2] : c.pais].filter(Boolean).map(esc).join(' · ')}</small></div></div>
       ${c.motivo ? `<div class="motivo">${esc(c.motivo)}</div>` : ''}
+      ${(c.temas && c.temas.length) || (c.forca && c.forca.hashtags.length) ? `<div class="temas">${[...(c.temas || []), ...((c.forca && !(c.temas || []).length) ? c.forca.hashtags : [])].slice(0, 5).map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
       ${u.bio || u.categoria ? `<div class="bio">${esc([u.categoria, u.bio].filter(Boolean).join(' · '))}</div>` : ''}
+      ${c.forca ? `<div class="forca">${c.forca.forte ? `Mais forte em <b>${esc(c.forca.forte)}</b><br>` : ''}${[
+    c.forca.videos ? `${c.forca.videos} vídeos${c.forca.medViews ? ` · mediana ${fmtNum(Math.round(c.forca.medViews))} views` : ''}${c.forca.topViews ? ` · top ${fmtNum(c.forca.topViews)}` : ''}` : '',
+    c.forca.carrosseis ? `${c.forca.carrosseis} carrosséis${c.forca.medCurtC ? ` · mediana ${fmtNum(Math.round(c.forca.medCurtC))} curtidas` : ''}` : '',
+  ].filter(Boolean).join('<br>')}<br><small style="color:var(--mudo)">nos ${c.forca.lidos} posts mais recentes</small></div>` : ''}
+      ${c.forca && c.forca.tops.length ? `<div class="tops">${c.forca.tops.map((t) => `<figure>${t.thumb ? `<img src="${cdn(t.thumb)}" alt="">` : ''}<figcaption>${t.carr ? '▦ ' : '▶ '}${esc(t.rot)}</figcaption></figure>`).join('')}</div>` : ''}
       <div class="acoes-p">
         <button type="button" class="pri" data-analisar="${esc(k)}">Ver posts</button>
         <button type="button" data-ig="${esc(k)}">Abrir Instagram</button>
@@ -1492,6 +1546,7 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
   if (descobrindo) { pararDesc = true; statusDesc('Parando…', true); return; }
   const nicho = $('#in-nicho').value.trim();
   if (!nicho) { $('#in-nicho').focus(); return aviso('Escreva o nicho'); }
+  if (!descPref.paises.length) return aviso('Escolha pelo menos um país');
   if (!temCaptura()) return aviso('Só funciona no app');
   if (!A.logado()) { depoisDoLogin = null; abrirFolha('f-login'); return; }
   $('#in-nicho').blur();
@@ -1506,11 +1561,11 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
     if (pref.chave && A.groqChat) {
       statusDesc('Pedindo sugestões à IA…', true);
       try {
-        const r = await sugerirComIA(nicho, descPref.regiao);
+        const r = await sugerirComIA(nicho, descPref.paises);
         termos = (r.termos || []).map((t) => String(t).trim()).filter(Boolean).slice(0, 5);
         for (const p of r.perfis || []) {
           const u = String(p.usuario || '').replace(/^@/, '').trim().toLowerCase();
-          if (usuarioValido(u) && !candidatos.has(u)) candidatos.set(u, { usuario: u, pais: p.pais || '', motivo: p.motivo || '' });
+          if (usuarioValido(u) && !candidatos.has(u)) candidatos.set(u, { usuario: u, pais: String(p.pais || '').toLowerCase(), motivo: p.motivo || '', temas: Array.isArray(p.temas) ? p.temas.slice(0, 4).map(String) : [] });
         }
       } catch (e2) {
         aviso(e2 instanceof ErroChave ? 'A chave do Groq foi recusada. Vou só pela busca do Instagram.' : 'A IA não respondeu. Vou só pela busca do Instagram.');
@@ -1526,14 +1581,14 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
         for (const u of await buscaInstagram(t)) if (!candidatos.has(u)) candidatos.set(u, { usuario: u, pais: '', motivo: `Apareceu na busca do Instagram por "${t}"` });
       } catch (e3) { if (e3 instanceof ErroLogin || e3 instanceof ErroLimite) throw e3; }
     }
-    const lista = [...candidatos.values()].slice(0, 24);
+    const lista = [...candidatos.values()].slice(0, 30);
     let k = 0;
     for (const c of lista) {
       if (pararDesc) break;
       k++;
       statusDesc(`Conferindo @${esc(c.usuario)} · ${k} de ${lista.length}`, true);
       const u = await espiarPerfil(c.usuario);
-      if (u) { c.info = u; descAchados.push(c); pintarAchados(); }
+      if (u) { c.forca = forcaDoPerfil(u.posts); delete u.posts; c.info = u; descAchados.push(c); pintarAchados(); }
       await dormir(1100);
     }
     const bons = descAchados.filter((c) => !c.info.privado && (c.info.seguidores == null || c.info.seguidores >= (descPref.min || 0))).length;

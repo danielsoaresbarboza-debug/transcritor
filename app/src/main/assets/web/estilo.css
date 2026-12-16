@@ -305,3 +305,19 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .desc-perfil .acoes-p .pri{background:var(--grad);color:#fff;border:0}
 .desc-perfil.fraco{opacity:.55}
 .ver-ig{margin-top:10px;margin-left:14px;font-size:13px;font-weight:700;color:var(--mudo);padding:6px 2px}
+
+/* v1.0.16: países e análise rápida dos perfis */
+.paises{display:flex;flex-wrap:wrap;gap:6px}
+.paises button{font-size:13px;font-weight:700;padding:7px 11px;border-radius:99px;background:var(--fundo);border:1.5px solid var(--borda);color:var(--mudo)}
+.paises button.sel{border-color:var(--a1);background:rgba(255,154,61,.1);color:var(--texto)}
+.atalhos-paises{display:flex;gap:6px;margin:0 0 8px;flex-wrap:wrap}
+.atalhos-paises button{font-size:12px;font-weight:700;color:var(--a1);padding:4px 8px}
+#n-paises{color:var(--a1)}
+.desc-perfil .temas{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.desc-perfil .temas span{font-size:11.5px;font-weight:700;padding:4px 9px;border-radius:99px;background:var(--sup2);color:var(--mudo)}
+.desc-perfil .forca{margin-top:9px;padding:9px 11px;border-radius:12px;background:rgba(255,154,61,.07);border:1px solid rgba(255,154,61,.2);font-size:12.5px;line-height:1.5}
+.desc-perfil .forca b{color:var(--a1)}
+.desc-perfil .tops{display:flex;gap:6px;margin-top:9px}
+.desc-perfil .tops figure{margin:0;flex:1;position:relative;aspect-ratio:4/5;border-radius:10px;overflow:hidden;background:var(--sup)}
+.desc-perfil .tops img{width:100%;height:100%;object-fit:cover;display:block}
+.desc-perfil .tops figcaption{position:absolute;left:4px;bottom:4px;font-size:10.5px;font-weight:800;padding:2px 6px;border-radius:7px;background:rgba(0,0,0,.65);color:#fff}
