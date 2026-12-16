@@ -126,7 +126,14 @@ function criar() {
   igSessao = session.fromPartition('persist:instagram');
   igSessao.setUserAgent(UA);
   igSessao.cookies.on('changed', () => conferirLogin());
-  janela = new BaseWindow({ width: 480, height: 920, minWidth: 380, minHeight: 600, title: 'Transcritor', backgroundColor: '#0E0E12' });
+  // tamanho da janela: lembra o último; na primeira vez, um tamanho confortável para PC
+  const arqJanela = path.join(app.getPath('userData'), 'janela.json');
+  let tam = { width: 1180, height: 820 };
+  try { tam = { ...tam, ...JSON.parse(fs.readFileSync(arqJanela, 'utf8')) }; } catch (e) {}
+  janela = new BaseWindow({ ...tam, minWidth: 380, minHeight: 560, title: 'Transcritor', backgroundColor: '#0E0E12' });
+  if (tam.maximizada) janela.maximize();
+  const guardarJanela = () => { try { const b = janela.getNormalBounds ? janela.getNormalBounds() : janela.getBounds(); fs.writeFileSync(arqJanela, JSON.stringify({ x: b.x, y: b.y, width: b.width, height: b.height, maximizada: janela.isMaximized() })); } catch (e) {} };
+  janela.on('close', guardarJanela);
   vIg = new WebContentsView({ webPreferences: { session: igSessao, preload: path.join(__dirname, 'preload-ig.js'), contextIsolation: false, sandbox: false, backgroundThrottling: false } });
   vApp = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload-app.js'), contextIsolation: true, sandbox: false, backgroundThrottling: false } });
   janela.contentView.addChildView(vIg);
@@ -142,7 +149,15 @@ function criar() {
   vIg.webContents.on('render-process-gone', (e, d) => log('ig caiu', d));
   vIg.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
   vApp.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
-  vApp.webContents.on('before-input-event', (e, i) => { if (i.type === 'keyDown' && i.key === 'Escape') jsApp('window.voltar && window.voltar()'); });
+  vApp.webContents.on('before-input-event', (e, i) => {
+    if (i.type !== 'keyDown') return;
+    if (i.key === 'Escape') jsApp('window.voltar && window.voltar()');
+    if (i.control && ['=', '+', '-', '0'].includes(i.key)) {
+      e.preventDefault();
+      const z = vApp.webContents.getZoomFactor();
+      vApp.webContents.setZoomFactor(i.key === '0' ? 1 : Math.min(2, Math.max(0.6, z + (i.key === '-' ? -0.1 : 0.1))));
+    }
+  });
   vIg.webContents.loadURL(IG + '/');
   vApp.webContents.loadURL(ORIGEM + '/index.html');
   menu();

@@ -89,6 +89,8 @@
     <form class="cartao" id="form-descobrir" style="margin-top:6px" autocomplete="off">
       <div class="rotulo" style="margin-top:2px">Nicho</div>
       <div class="campo"><input id="in-nicho" aria-label="Nicho" type="text" placeholder="ex.: posicionamento" enterkeyhint="search"></div>
+      <div class="rotulo">Palavras-chave <span style="text-transform:none;letter-spacing:0;font-weight:600">(opcional, separe por vírgula)</span></div>
+      <div class="campo campo-baixo"><input id="in-chaves" aria-label="Palavras-chave" type="text" placeholder="ex.: storytelling, oratória para líderes" enterkeyhint="search"></div>
       <div class="rotulo">Países <span id="n-paises"></span></div>
       <div class="atalhos-paises" id="atalhos-paises">
         <button type="button" data-preset="fortes">Mais fortes</button>
@@ -277,6 +279,18 @@
 <div class="folha" id="f-ajustes">
   <div class="alca"></div>
   <h2>Ajustes</h2>
+  <div class="rotulo">Aparência</div>
+  <div class="segmentos" data-grupo="texto" aria-label="Tamanho do texto">
+    <button type="button" data-v="p">Texto menor</button>
+    <button type="button" data-v="n">Normal</button>
+    <button type="button" data-v="g">Texto maior</button>
+  </div>
+  <div class="segmentos" data-grupo="largura" aria-label="Largura do conteúdo" style="margin-top:8px">
+    <button type="button" data-v="c">Compacto</button>
+    <button type="button" data-v="a">Automático</button>
+    <button type="button" data-v="l">Tela cheia</button>
+  </div>
+  <p class="nota-descobrir" style="margin:6px 2px 0">Automático: uma coluna no celular, colunas extras no tablet e menu lateral no PC.</p>
   <div class="rotulo">Qualidade da transcrição</div>
   <div class="opcoes" data-grupo="qualidade">
     <button type="button" data-v="rapida"><b>Rápida</b><small>Modelo leve · ~80 MB</small></button>

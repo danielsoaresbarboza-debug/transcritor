@@ -15,7 +15,7 @@ const cdn = (u) => (u ? '/cdn?u=' + encodeURIComponent(u) : '');
 // ---------- preferências ----------
 function ler(k, padrao) { try { const v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch (e) { return padrao; } }
 function gravar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-const pref = Object.assign({ gemini: '', qtd: 9, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
+const pref = Object.assign({ texto: 'n', largura: 'a', gemini: '', qtd: 9, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
 const turboLigado = () => !!(pref.turbo && pref.chave && A.groq);
 
 const nomeArq = (v) => (v && v.arquivo ? (typeof v.arquivo === 'string' ? v.arquivo : v.arquivo.nome) : '');
@@ -125,6 +125,8 @@ function pintarAjustes() {
   $$('[data-grupo="idioma"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.idioma));
   $$('[data-grupo="limite"] button').forEach((b) => b.classList.toggle('sel', +b.dataset.v === pref.limite));
   $$('[data-grupo="prints"] button').forEach((b) => b.classList.toggle('sel', +b.dataset.v === pref.prints));
+  $$('[data-grupo="texto"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.texto));
+  $$('[data-grupo="largura"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.largura));
   $('#chk-texto').checked = !!pref.lerTexto;
   $('#chk-turbo').checked = !!pref.turbo;
   $('#in-chave').value = pref.chave || '';
@@ -136,8 +138,18 @@ function pintarAjustes() {
 }
 $$('[data-grupo] button').forEach((b) => b.addEventListener('click', () => {
   const g = b.parentElement.dataset.grupo;
-  pref[g] = g === 'limite' || g === 'prints' ? +b.dataset.v : b.dataset.v; salvarPref(); pintarAjustes(); A.toque();
+  pref[g] = g === 'limite' || g === 'prints' ? +b.dataset.v : b.dataset.v; salvarPref(); pintarAjustes(); aplicarAparencia(); A.toque();
 }));
+// aparência: tamanho do texto e largura do conteúdo (classes no <html>)
+function aplicarAparencia() {
+  const h = document.documentElement;
+  h.classList.remove('txt-p', 'txt-g', 'larg-c', 'larg-l');
+  if (pref.texto === 'p') h.classList.add('txt-p');
+  if (pref.texto === 'g') h.classList.add('txt-g');
+  if (pref.largura === 'c') h.classList.add('larg-c');
+  if (pref.largura === 'l') h.classList.add('larg-l');
+}
+aplicarAparencia();
 $('#chk-texto').addEventListener('change', (e) => { pref.lerTexto = e.target.checked; salvarPref(); });
 let limparPend = false;
 $('#btn-limpar-mem').addEventListener('click', () => {
@@ -1456,6 +1468,7 @@ $('#btn-descobrir').addEventListener('click', () => {
   A.toque(); pintarDescPref();
   const u = ler('descUltimo', null);
   if (u && u.nicho && !$('#in-nicho').value) $('#in-nicho').value = u.nicho;
+  if (descPref.chaves && !$('#in-chaves').value) $('#in-chaves').value = descPref.chaves;
   pintarAchados();
   ir('descobrir');
 });
@@ -1554,10 +1567,10 @@ async function iaChat(sistema, pedido) {
   }
   return groqChat([{ role: 'system', content: sistema }, { role: 'user', content: pedido }]);
 }
-async function sugerirComIA(nicho, paises) {
+async function sugerirComIA(nicho, paises, chaves) {
   const lista = paises.map((c) => paisDe(c)).filter(Boolean);
   const porPais = lista.length <= 2 ? 8 : lista.length <= 4 ? 5 : lista.length <= 6 ? 4 : 3;
-  const pedido = `Nicho: "${nicho}".
+  const pedido = `Nicho: "${nicho}".${chaves && chaves.length ? `\nPalavras-chave do que eu procuro dentro do nicho: ${chaves.map((c) => `"${c}"`).join(', ')}. Dê preferência a perfis que tratam desses assuntos.` : ''}
 Países: ${lista.map((p) => `${p[3]} (código ${p[0]})`).join(', ')}.
 Para cada país, liste ${porPais} perfis REAIS e ATIVOS no Instagram, criadores ou marcas, que sejam os maiores e mais influentes nesse nicho naquele país, com Reels e carrosséis fortes. Podem postar no idioma do país ou em inglês. Não invente: se não tiver certeza do @ exato, deixe de fora.
 Responda só com JSON neste formato:
@@ -1680,6 +1693,8 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
   const nicho = $('#in-nicho').value.trim();
   if (!nicho) { $('#in-nicho').focus(); return aviso('Escreva o nicho'); }
   if (!descPref.paises.length) return aviso('Escolha pelo menos um país');
+  const chaves = $('#in-chaves').value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
+  descPref.chaves = $('#in-chaves').value.trim(); gravar('descPref', descPref);
   if (!temCaptura()) return aviso('Só funciona no app');
   if (!A.logado()) { depoisDoLogin = null; abrirFolha('f-login'); return; }
   $('#in-nicho').blur();
@@ -1694,7 +1709,7 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
     if (temIA()) {
       statusDesc('Pedindo sugestões à IA…', true);
       try {
-        const r = await sugerirComIA(nicho, descPref.paises);
+        const r = await sugerirComIA(nicho, descPref.paises, chaves);
         termos = (r.termos || []).map((t) => String(t).trim()).filter(Boolean).slice(0, 5);
         for (const p of r.perfis || []) {
           const u = String(p.usuario || '').replace(/^@/, '').trim().toLowerCase();
@@ -1706,9 +1721,11 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
       }
     }
     if (!termos.length) termos = [nicho];
+    // palavras-chave também viram busca no Instagram (depois dos termos da IA)
+    for (const c of chaves) if (!termos.some((t) => t.toLowerCase() === c.toLowerCase())) termos.push(c);
     $('#desc-termos').innerHTML = termos.map((t) => `<span class="etq sug">${esc(t)}</span>`).join('');
     $('#desc-termos').classList.remove('oculto');
-    for (const t of termos.slice(0, candidatos.size ? 2 : 3)) {
+    for (const t of termos.slice(0, (candidatos.size ? 2 : 3) + Math.min(2, chaves.length))) {
       if (pararDesc) break;
       statusDesc(`Buscando "${esc(t)}" no Instagram…`, true);
       try {

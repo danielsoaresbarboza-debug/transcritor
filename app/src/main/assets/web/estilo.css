@@ -411,3 +411,45 @@ input:focus-visible{outline:none}
 #hl-mos-barra{margin:10px 0 12px}
 .abas{z-index:9}
 .folha{max-width:var(--larg);margin:0 auto}
+
+/* ============ v1.0.24: tamanhos e layout para tablet e PC ============ */
+.campo-baixo{height:50px}
+.campo-baixo input{font-size:15px}
+/* tamanho do texto escolhido em Ajustes (escala toda a interface) */
+html.txt-p body{zoom:.9}
+html.txt-g body{zoom:1.12}
+
+/* tablet: conteúdo mais largo e mais colunas */
+@media (min-width:768px){
+  :root{--larg:760px}
+  .grade{grid-template-columns:repeat(4,1fr);gap:8px}
+  #lista-descobrir{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  #lista-descobrir .desc-perfil{margin:0}
+  #lista-descobrir>p{grid-column:1/-1}
+  .hero h1{font-size:40px}
+  .abas button{flex-direction:row;gap:8px;font-size:13.5px}
+}
+/* PC: menu lateral no lugar da barra de baixo e área de conteúdo ampla */
+@media (min-width:1100px){
+  :root{--larg:980px;--rail:96px}
+  .abas{top:0;bottom:0;right:auto;width:var(--rail);flex-direction:column;justify-content:flex-start;gap:6px;padding:calc(var(--topo) + 84px) 10px 16px;border-top:0;border-right:1px solid var(--borda)}
+  .abas button{flex:none;flex-direction:column;gap:4px;min-height:68px;font-size:12px}
+  body:has(.abas:not(.oculto)) .tela{left:var(--rail)}
+  .grade{grid-template-columns:repeat(6,1fr)}
+  #lista-hl{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  #lista-hl .hl{margin:0}
+  #lista-hl>p{grid-column:1/-1}
+  #lista-recentes,#lista-acomp{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  #lista-recentes .recente,#lista-acomp .recente{margin:0}
+  .respiro{height:80px}
+  .q-card b{font-size:24px}
+  .folha{max-width:640px;border-radius:28px 28px 0 0}
+  .aviso{bottom:32px}
+}
+@media (min-width:1500px){:root{--larg:1180px}.grade{grid-template-columns:repeat(8,1fr)}#lista-descobrir{grid-template-columns:repeat(3,1fr)}}
+/* largura escolhida em Ajustes */
+html.larg-c{--larg:640px!important}
+html.larg-c .grade{grid-template-columns:repeat(3,1fr)}
+html.larg-c #lista-hl,html.larg-c #lista-descobrir,html.larg-c #lista-recentes,html.larg-c #lista-acomp{display:block}
+html.larg-l{--larg:100vw}
+@media (min-width:1100px){html.larg-l{--larg:calc(100vw - var(--rail) - 48px)}html.larg-l .grade{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
