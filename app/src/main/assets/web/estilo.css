@@ -321,3 +321,7 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .desc-perfil .tops figure{margin:0;flex:1;position:relative;aspect-ratio:4/5;border-radius:10px;overflow:hidden;background:var(--sup)}
 .desc-perfil .tops img{width:100%;height:100%;object-fit:cover;display:block}
 .desc-perfil .tops figcaption{position:absolute;left:4px;bottom:4px;font-size:10.5px;font-weight:800;padding:2px 6px;border-radius:7px;background:rgba(0,0,0,.65);color:#fff}
+.fila-desc{padding:9px 12px;border-radius:12px;background:rgba(23,23,29,.5);border:1px solid var(--borda);margin-bottom:6px;font-size:13px;color:var(--mudo)}
+.fila-desc b{color:var(--texto)}
+.fila-desc small{display:block;font-size:12px;margin-top:2px}
+.fila-desc.agora{border-color:rgba(255,154,61,.5)}

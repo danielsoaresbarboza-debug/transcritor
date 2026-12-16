@@ -1413,6 +1413,7 @@ if (!Array.isArray(descPref.paises)) descPref.paises = ['us', 'gb', 'ca', 'de', 
 if (descPref.min == null) descPref.min = 10000;
 let descobrindo = false, pararDesc = false;
 let descAchados = ler('descUltimo', { nicho: '', lista: [] }).lista || [];
+let descFila = [];
 const MODELOS_CHAT = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant'];
 function pintarDescPref() {
   $('#paises').innerHTML = PAISES.map(([c, f, n]) => `<button type="button" data-pais="${c}" class="${descPref.paises.includes(c) ? 'sel' : ''}">${f} ${n}</button>`).join('');
@@ -1553,7 +1554,7 @@ function espiarPerfil(nome) {
       await dormir(900);
       A.igPedirEstado();
       u = cap.usuarios.get(nome);
-      if (u && (u.seguidores != null || u.totalPosts != null) && (posts().length >= 9 || Date.now() - t0 > 6000)) break;
+      if (u && (u.seguidores != null || u.totalPosts != null) && (posts().length >= 6 || Date.now() - t0 > 4500)) break;
       const err = Date.now() - t0 > 3500 ? erroDaPagina(cap.estado) : null;
       if (err instanceof ErroLogin || err instanceof ErroLimite) throw err;
       if (err) return null;
@@ -1635,7 +1636,8 @@ function pintarAchados() {
         <button type="button" data-ig="${esc(k)}">Abrir Instagram</button>
         <button type="button" data-seguir="${esc(k)}">${acomp[k] ? '★ Acompanhando' : '☆ Acompanhar'}</button>
       </div></div>`;
-  }).join('') + (fora ? `<p class="nota-descobrir">${fora} perfil${fora > 1 ? 's' : ''} escondido${fora > 1 ? 's' : ''} por ser privado, menor que o tamanho escolhido ou brasileiro.</p>` : '');
+  }).join('') + (fora ? `<p class="nota-descobrir">${fora} perfil${fora > 1 ? 's' : ''} escondido${fora > 1 ? 's' : ''} por ser privado, menor que o tamanho escolhido ou brasileiro.</p>` : '')
+    + (descFila.length ? `<div class="rotulo" style="margin-top:14px">Na fila para conferir · ${descFila.length}</div>` + descFila.map((c) => `<div class="fila-desc ${c.agora ? 'agora' : ''}">${paisDe(c.pais) ? paisDe(c.pais)[1] + ' ' : ''}<b>@${esc(c.usuario)}</b>${c.agora ? ' · conferindo…' : ''}${c.motivo ? `<small>${esc(c.motivo)}</small>` : ''}</div>`).join('') : '');
   $$('#lista-descobrir [data-analisar]').forEach((b) => (b.onclick = () => { A.toque(); E.voltarPara = 'descobrir'; $('#in-perfil').value = b.dataset.analisar; buscar(b.dataset.analisar); }));
   $$('#lista-descobrir [data-ig]').forEach((b) => (b.onclick = () => { A.toque(); verNoInstagram(b.dataset.ig); }));
   $$('#lista-descobrir [data-seguir]').forEach((b) => (b.onclick = () => {
@@ -1691,14 +1693,20 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
       } catch (e3) { if (e3 instanceof ErroLogin || e3 instanceof ErroLimite) throw e3; }
     }
     const lista = [...candidatos.values()].slice(0, 30);
+    descFila = lista.slice();
+    pintarAchados();
     let k = 0;
     for (const c of lista) {
       if (pararDesc) break;
       k++;
+      c.agora = true; pintarAchados();
       statusDesc(`Conferindo @${esc(c.usuario)} · ${k} de ${lista.length}`, true);
       const u = await espiarPerfil(c.usuario);
-      if (u) { c.forca = forcaDoPerfil(u.posts); delete u.posts; c.info = u; descAchados.push(c); pintarAchados(); }
-      await dormir(1100);
+      c.agora = false;
+      descFila = descFila.filter((x) => x !== c);
+      if (u) { c.forca = forcaDoPerfil(u.posts); delete u.posts; c.info = u; descAchados.push(c); }
+      pintarAchados();
+      await dormir(700);
     }
     const bons = descAchados.filter((c) => !c.info.privado && (c.info.seguidores == null || c.info.seguidores >= (descPref.min || 0)) && !pareceBrasileiro(c)).length;
     statusDesc(bons ? `${bons} perfis conferidos. Toque em "Ver posts" para analisar.` : 'Não achei perfis com esse filtro. Tente um termo em inglês ou outro tamanho.', false);
@@ -1709,6 +1717,7 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
     else statusDesc('Parou: ' + esc((e && e.message) || 'erro'), false);
   } finally {
     descobrindo = false; A.manterTelaLigada(false);
+    descFila = []; pintarAchados();
     $('#btn-procurar span').textContent = 'Procurar perfis';
     capPerfil = '';
   }
