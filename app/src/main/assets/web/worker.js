@@ -56,12 +56,16 @@ async function carregar(qualidade, gpu) {
         if (a) device = 'webgpu';
       } catch (e) {}
     }
+    // sinal de vida enquanto o modelo é preparado (pode levar mais de um minuto num tablet)
+    const vivo = setInterval(() => postMessage({ tipo: 'vivo' }), 4000);
     try {
       pipe = await criar(id, device);
     } catch (e) {
       if (device !== 'webgpu') throw e;
       device = 'wasm';
       pipe = await criar(id, device);
+    } finally {
+      clearInterval(vivo);
     }
     chaveAtual = chave;
     postMessage({ tipo: 'pronto', device });

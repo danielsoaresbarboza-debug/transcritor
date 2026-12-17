@@ -19,6 +19,7 @@ function gravar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catc
 const pref = Object.assign({ texto: 'n', largura: 'a', enxuto: 'n', aoTerminar: 'ler', mini: 'm', fichaAberta: false, visao: 'ranking', tecAberto: false, gemini: '', qtd: 200, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
 if (!pref.qtd || pref.qtd < 50) pref.qtd = 200;
 pref.saida = Object.assign({ headline: true, legenda: true, transcricao: true, prints: false, insights: false, metricas: true }, pref.saida || {});
+if (!pref.migModelo) { pref.migModelo = 1; pref.qualidade = 'rapida'; pref.gpu = false; try { localStorage.setItem('pref', JSON.stringify(pref)); } catch (e) {} }
 const turboLigado = () => !!(pref.turbo && pref.chave && A.groq);
 
 const nomeArq = (v) => (v && v.arquivo ? (typeof v.arquivo === 'string' ? v.arquivo : v.arquivo.nome) : '');
@@ -1227,12 +1228,13 @@ function obterWorker() {
   worker.onmessage = (ev) => {
     const m = ev.data;
     ultimoSinal = Date.now();
+    if (m.tipo === 'vivo') { if (telaAtual === 'resultado' && !turboLigado()) $('#pp-sub').textContent = 'Preparando o modelo de voz… (no primeiro uso pode levar 1 a 2 minutos)'; return; }
     if (m.tipo === 'carregando') { modeloPronto = false; }
     else if (m.tipo === 'progresso') {
       arquivosModelo.set(m.arquivo, m);
       let c = 0, t = 0; arquivosModelo.forEach((a) => { c += a.carregado; t += a.total; });
       if (telaAtual === 'resultado' && t > 0 && t - c > 1e6) {
-        $('#pp-sub').textContent = `Baixando o modelo de voz (só na primeira vez): ${Math.round(c / 1e6)} de ${Math.round(t / 1e6)} MB. Dica: o Modo turbo nos Ajustes pula esse download.`;
+        $('#pp-sub').textContent = pref.qualidade === 'rapida' && !pref.gpu ? `Carregando o modelo de voz: ${Math.round(c / 1e6)} de ${Math.round(t / 1e6)} MB` : `Baixando o modelo ${pref.qualidade === 'precisa' ? 'Precisa' : 'da GPU'} (só na primeira vez): ${Math.round(c / 1e6)} de ${Math.round(t / 1e6)} MB. O Rápida já vem no app.`;
       }
     } else if (m.tipo === 'pronto') { modeloPronto = true; device = m.device; }
     else if (m.tipo === 'texto' || m.tipo === 'erro') {
