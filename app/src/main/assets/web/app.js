@@ -7,6 +7,7 @@ const A = window.Android || {
   aviso: (t) => console.log(t), toque() {}, manterTelaLigada() {}, abrirLink: (u) => window.open(u),
   salvar: () => '', compartilhar() {}, compartilharTexto() {}, colar: () => '', versao: () => 'web',
 };
+const EH_PC = !!(A.plataforma && A.plataforma() === 'pc');
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -196,7 +197,7 @@ function pintarAjustes() {
   $('#bloco-chave').classList.toggle('oculto', !pref.turbo);
   $('#mem-info').textContent = `${Object.keys(memoria).length} vídeos na memória · o arquivo leva os ${pref.limite} mais recentes`;
   $('#chk-gpu').checked = !!pref.gpu;
-  $('#versao').textContent = 'Transcritor ' + (A.versao ? A.versao() : '');
+  $('#versao').textContent = 'Transcritor ' + (A.versao ? A.versao() : '') + (EH_PC ? ' · Windows' : ' · Android') + ' · mesma versão no celular e no PC';
 }
 $$('[data-grupo] button').forEach((b) => b.addEventListener('click', () => {
   const g = b.parentElement.dataset.grupo;
@@ -3538,11 +3539,13 @@ async function checarAtualizacao(manual) {
   if (!manual && Date.now() - ler('checouAtualizacao', 0) < 3 * 3600 * 1000 && !ler('novaVersao', null)) return;
   gravar('checouAtualizacao', Date.now());
   try {
-    const r = await fetch(REPO_API, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+    // no PC a versão vem das publicações "pc-1.0.N"; no celular, da última publicação (v1.0.N)
+    const r = await fetch(EH_PC ? REPO_API.replace('/latest', '?per_page=20') : REPO_API, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
     if (!r.ok) throw new Error('GitHub ' + r.status);
-    const j = await r.json();
-    const tag = String(j.tag_name || '').replace(/^v/, '');
-    const apk = (j.assets || []).find((x) => /\.apk$/i.test(x.name));
+    let j = await r.json();
+    if (EH_PC) j = (j || []).filter((x) => /^pc-/.test(x.tag_name)).sort((a, b) => (versaoMaior(a.tag_name.slice(3), b.tag_name.slice(3)) ? -1 : 1))[0] || {};
+    const tag = String(j.tag_name || '').replace(/^(v|pc-)/, '');
+    const apk = (j.assets || []).find((x) => (EH_PC ? /(Instalar|Setup).*\.exe$/i.test(x.name) : /\.apk$/i.test(x.name))) || (EH_PC ? (j.assets || []).find((x) => /\.exe$/i.test(x.name) && !/port/i.test(x.name)) : null);
     if (apk && versaoMaior(tag, atual)) {
       novaVersao = { tag, url: apk.browser_download_url };
       gravar('novaVersao', novaVersao);
@@ -3567,12 +3570,17 @@ window.aoAtualizacao = (estado, pct, msg) => {
   const sub = $('#at-sub'), btn = $('#at-btn');
   if (estado === 'baixando') { sub.textContent = `Baixando a versão nova… ${pct >= 0 ? pct + '%' : ''}`; }
   else if (estado === 'permissao') { sub.textContent = 'Permita “Instalar apps desconhecidos” para o Transcritor, volte e toque em Atualizar de novo.'; btn.disabled = false; btn.textContent = 'Atualizar'; }
+  else if (estado === 'instalando' && EH_PC) { sub.textContent = 'Abrindo o instalador… o Transcritor fecha e volta atualizado, com seus dados.'; }
   else if (estado === 'instalando') { sub.textContent = 'Confirme a instalação na tela do Android.'; btn.disabled = false; btn.textContent = 'Instalar'; }
   else if (estado === 'erro') { sub.textContent = 'Não deu para baixar: ' + (msg || 'erro') + '. Tente de novo.'; btn.disabled = false; btn.textContent = 'Tentar de novo'; }
 };
 $('#btn-checar').addEventListener('click', () => { A.toque(); checarAtualizacao(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checarAtualizacao(false); });
 
+if (EH_PC) {
+  $$('.secao-titulo').forEach((el) => { if (/Arquivos do celular/.test(el.textContent)) el.textContent = 'Arquivos do computador'; });
+  $$('small').forEach((el) => { if (el.textContent === 'Da galeria ou dos arquivos') el.textContent = 'Escolha vídeos ou áudios do computador'; });
+}
 pintarQtd(); pintarAjustes(); pintarPerfisInicio(); atualizarConta(); pintarRecentes(); pintarAcomp(); pintarAbas(telaAtual);
 setTimeout(() => checarAtualizacao(false), 1500);
 restaurarSessao();

@@ -2,7 +2,7 @@ plugins {
     id("com.android.application")
 }
 
-val build = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+val build = (System.getenv("NUM") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 
 android {
     namespace = "app.transcritor"

@@ -189,7 +189,8 @@ fetch(${JSON.stringify('/' + caminho)},{headers:h,credentials:'include'}).then(f
 const sinc = {
   logado: () => logadoCache,
   colar: () => clipboard.readText() || '',
-  versao: () => 'PC ' + app.getVersion(),
+  versao: () => app.getVersion(),
+  plataforma: () => 'pc',
   salvar: (nome, conteudo) => { try { const f = path.join(pastaSaida(), limparNome(nome)); fs.writeFileSync(f, String(conteudo)); return f; } catch (e) { return ''; } },
   salvarEm: (sub, nome, mime, b64) => { try { fs.writeFileSync(path.join(pastaSaida(sub), limparNome(nome)), Buffer.from(b64, 'base64')); return true; } catch (e) { return false; } },
   salvarBinario: (nome, mime, b64) => { try { fs.writeFileSync(path.join(pastaSaida(), limparNome(nome)), Buffer.from(b64, 'base64')); return true; } catch (e) { return false; } },
@@ -298,6 +299,34 @@ const assinc = {
       saida = { largura, altura, motor: 'tesseract', linhas: linhas.filter((l) => l.texto) };
     } catch (e) { saida = { erro: String(e && e.message) }; }
     jsApp(`window.aoOcrBlocos && window.aoOcrBlocos(${+id},${q(JSON.stringify(saida))})`);
+  },
+  // baixa o instalador novo do GitHub, abre e fecha o app para a instalação substituir a versão atual
+  atualizar: async (url, tag) => {
+    const fs = require('fs'), path = require('path');
+    const avisa = (estado, pct, msg) => jsApp(`window.aoAtualizacao && window.aoAtualizacao(${q(estado)},${+pct},${q(msg || '')})`);
+    try {
+      if (!/^https:\/\/github\.com\/danielsoaresbarboza-debug\/transcritor\/releases\/download\//.test(String(url))) throw new Error('link inválido');
+      avisa('baixando', 0);
+      const r = await net.fetch(url);
+      if (!r.ok) throw new Error('GitHub ' + r.status);
+      const total = +r.headers.get('content-length') || 0;
+      const destino = path.join(app.getPath('downloads'), `Transcritor-PC-${String(tag).replace(/[^0-9.]/g, '')}.exe`);
+      const out = fs.createWriteStream(destino);
+      const leitor = r.body.getReader();
+      let feito = 0, ultimo = -1;
+      for (;;) {
+        const { done, value } = await leitor.read();
+        if (done) break;
+        out.write(Buffer.from(value)); feito += value.length;
+        const pct = total ? Math.floor(feito * 100 / total) : -1;
+        if (pct !== ultimo) { ultimo = pct; avisa('baixando', pct); }
+      }
+      await new Promise((ok) => out.end(ok));
+      avisa('instalando', 100, 'Abrindo o instalador…');
+      const erro = await shell.openPath(destino);
+      if (erro) throw new Error(erro);
+      setTimeout(() => app.quit(), 1500);
+    } catch (e) { avisa('erro', -1, String(e && e.message)); }
   },
   ocr: async (id, b64) => {
     let texto = '';
