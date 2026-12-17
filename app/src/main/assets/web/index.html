@@ -369,8 +369,12 @@
     </div>
     <button type="button" class="link" id="btn-criar-chave">Criar chave grátis no Groq →</button>
   </div>
-  <div class="rotulo">IA do Descobrir (Gemini)</div>
-  <p class="nota-descobrir" style="margin:0 2px 8px">Opcional. O Gemini, do Google, conhece mais criadores de fora e é grátis. Com a chave dele, o Descobrir usa o Gemini; sem ela, usa o Groq.</p>
+  <div class="rotulo">Gemini (Google)</div>
+  <p class="nota-descobrir" style="margin:0 2px 8px">Opcional e grátis. Usado no Descobrir, no relatório da IA e, se ligado abaixo, para transcrever quando o Groq bate o limite (ou sem o Groq).</p>
+  <label class="interruptor" style="margin-bottom:8px">
+    <span><b>Transcrever com o Gemini</b><small>Ordem: Groq → Gemini → modelo do aparelho. Sem limite de verdade só o do aparelho, que é mais lento.</small></span>
+    <input type="checkbox" id="chk-gem-transc"><i></i>
+  </label>
   <div class="campo" style="height:52px"><input id="in-gemini" type="password" autocomplete="off" spellcheck="false" placeholder="Chave do Gemini (AIza…)"><button type="button" class="colar" id="btn-colar-gemini">Colar</button></div>
   <div class="linha-chave">
     <button type="button" class="secundario" id="btn-testar-gemini"><span>Testar chave</span></button>

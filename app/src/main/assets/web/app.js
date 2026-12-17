@@ -16,7 +16,7 @@ const cdn = (u) => (u ? '/cdn?u=' + encodeURIComponent(u) : '');
 // ---------- preferências ----------
 function ler(k, padrao) { try { const v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch (e) { return padrao; } }
 function gravar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-const pref = Object.assign({ texto: 'n', largura: 'a', enxuto: 'n', aoTerminar: 'ler', mini: 'm', fichaAberta: false, visao: 'ranking', tecAberto: false, gemini: '', qtd: 200, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
+const pref = Object.assign({ gemTransc: true, texto: 'n', largura: 'a', enxuto: 'n', aoTerminar: 'ler', mini: 'm', fichaAberta: false, visao: 'ranking', tecAberto: false, gemini: '', qtd: 200, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
 if (!pref.qtd || pref.qtd < 50) pref.qtd = 200;
 pref.saida = Object.assign({ headline: true, legenda: true, transcricao: true, prints: false, insights: false, metricas: true }, pref.saida || {});
 if (!pref.migModelo) { pref.migModelo = 1; pref.qualidade = 'rapida'; pref.gpu = false; try { localStorage.setItem('pref', JSON.stringify(pref)); } catch (e) {} }
@@ -198,6 +198,7 @@ function pintarAjustes() {
   $('#bloco-chave').classList.toggle('oculto', !pref.turbo);
   $('#mem-info').textContent = `${Object.keys(memoria).length} vídeos na memória · o arquivo leva os ${pref.limite} mais recentes`;
   $('#chk-gpu').checked = !!pref.gpu;
+  $('#chk-gem-transc').checked = !!pref.gemTransc;
   $('#versao').textContent = 'Transcritor ' + (A.versao ? A.versao() : '') + (EH_PC ? ' · Windows' : ' · Android') + ' · mesma versão no celular e no PC';
 }
 $$('[data-grupo] button').forEach((b) => b.addEventListener('click', () => {
@@ -223,6 +224,7 @@ $('#btn-limpar-mem').addEventListener('click', () => {
   limparPend = false; memoria = {}; gravar('memoria', memoria); pintarAjustes(); aviso('Memória apagada');
 });
 $('#chk-gpu').addEventListener('change', (e) => { pref.gpu = e.target.checked; salvarPref(); });
+$('#chk-gem-transc').addEventListener('change', (e) => { pref.gemTransc = e.target.checked; salvarPref(); if (e.target.checked && !pref.gemini) aviso('Coloque a chave do Gemini logo abaixo para usar'); });
 $('#chk-turbo').addEventListener('change', (e) => {
   pref.turbo = e.target.checked; salvarPref(); pintarAjustes();
   if (pref.turbo && !pref.chave) setTimeout(() => $('#in-chave').focus(), 300);
@@ -1322,6 +1324,44 @@ async function transcreverGroqUm(audio, desloc) {
   return { texto: String(j.text || '').replace(/\s+/g, ' ').trim(), trechos };
 }
 let avisouTurbo = false, avisouLimite = 0;
+// ---- transcrição pelo Gemini (plano grátis; modelos "lite" primeiro, que têm mais pedidos por dia) ----
+const gemBloqueio = {};
+class ErroLimiteGemini extends Error {}
+const gemTranscLigado = () => !!(pref.gemTransc && pref.gemini && A.http);
+async function modelosGemTransc() {
+  const ms = (await escolherGemini()).slice();
+  ms.sort((a, b) => (/lite/.test(b) - /lite/.test(a)));
+  return ms;
+}
+const gemLivre = async () => (await modelosGemTransc()).find((m) => !(gemBloqueio[m] > Date.now()));
+async function transcreverGeminiUm(audio, desloc) {
+  const modelo = await gemLivre();
+  if (!modelo) throw new ErroLimiteGemini('limite grátis do Gemini');
+  const pedido = 'Transcreva exatamente o que é falado neste áudio, palavra por palavra, no idioma original, sem resumir, sem traduzir, sem corrigir e sem acrescentar nada. Divida em trechos curtos (uma frase cada) com o segundo em que cada trecho começa. Se não houver fala (só música), devolva a lista vazia. Responda só JSON: {"trechos":[{"ini":0.0,"texto":"..."}]}';
+  const corpo = { contents: [{ role: 'user', parts: [{ text: pedido }, { inline_data: { mime_type: 'audio/wav', data: wavBase64(audio) } }] }], generationConfig: { temperature: 0, maxOutputTokens: 8192, responseMimeType: 'application/json' } };
+  const r = await pedirHttp('POST', GEM + 'models/' + modelo + ':generateContent?key=' + encodeURIComponent(pref.gemini), JSON.stringify(corpo));
+  if (r.status === 429) {
+    let espera = 60000;
+    try { const d = (JSON.parse(r.corpo).error.details || []).find((x) => x.retryDelay); if (d) espera = Math.max(15000, parseFloat(d.retryDelay) * 1000 + 3000); if (/per.?day|PerDay/i.test(r.corpo)) espera = Math.max(espera, 3 * 3600000); } catch (e) {}
+    gemBloqueio[modelo] = Date.now() + espera;
+    if (await gemLivre()) return transcreverGeminiUm(audio, desloc);
+    throw new ErroLimiteGemini('limite grátis do Gemini');
+  }
+  if (r.status === 400 || r.status === 401 || r.status === 403) { let m = ''; try { m = JSON.parse(r.corpo).error.message; } catch (e) {} if (/key|API_KEY|permission/i.test(m) || r.status !== 400) throw new ErroChave('chave do Gemini recusada'); throw new Error('Gemini: ' + m.slice(0, 80)); }
+  if (r.status !== 200) throw new Error('Gemini ' + r.status);
+  let txt = ''; try { txt = (JSON.parse(r.corpo).candidates[0].content.parts || []).map((p) => p.text || '').join(''); } catch (e) {}
+  const j = jsonDoTexto(txt) || {};
+  const r1 = (x) => Math.round(x * 10) / 10;
+  const trechos = (Array.isArray(j.trechos) ? j.trechos : []).map((g) => ({ ini: r1((+g.ini || 0) + (desloc || 0)), texto: String(g.texto || '').replace(/\s+/g, ' ').trim() })).filter((g) => g.texto);
+  return { texto: trechos.map((g) => g.texto).join(' '), trechos };
+}
+async function transcreverGemini(audio) {
+  const PEDACO = 16000 * 300; // pedaços de 5 min
+  if (audio.length <= PEDACO) return transcreverGeminiUm(audio, 0);
+  const partes = [];
+  for (let i = 0; i < audio.length; i += PEDACO) partes.push(await transcreverGeminiUm(audio.subarray(i, i + PEDACO), i / 16000));
+  return { texto: partes.map((x) => x.texto).join(' ').trim(), trechos: partes.flatMap((x) => x.trechos) };
+}
 async function transcreverMelhor(audio) {
   if (turboLigado() && groqLivre()) {
     try { return { ...(await transcreverGroq(audio)), turbo: true }; }
@@ -1331,6 +1371,13 @@ async function transcreverMelhor(audio) {
         if (!avisouLimite || Date.now() - avisouLimite > 30 * 60000) { avisouLimite = Date.now(); aviso(`O Groq grátis bateu o limite de áudio. Sigo transcrevendo no aparelho e volto ao turbo às ${new Date(volta).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`); }
       } else if (e instanceof ErroChave) { pref.turbo = false; salvarPref(); aviso('A chave do Groq foi recusada. Voltei para o modo do celular.'); }
       else if (!avisouTurbo) { avisouTurbo = true; aviso('Turbo indisponível agora (' + (e.message || 'erro').slice(0, 40) + '). Usando o celular.'); }
+    }
+  }
+  if (gemTranscLigado() && await gemLivre()) {
+    try { return { ...(await transcreverGemini(audio)), turbo: true, motor: 'gemini' }; }
+    catch (e) {
+      if (e instanceof ErroChave) { pref.gemTransc = false; salvarPref(); aviso('A chave do Gemini foi recusada para transcrever. Sigo com o modelo do aparelho.'); }
+      else if (e instanceof ErroLimiteGemini) { if (!avisouLimite || Date.now() - avisouLimite > 30 * 60000) { avisouLimite = Date.now(); aviso('O Gemini grátis bateu o limite. Sigo transcrevendo no aparelho, sem limite.'); } }
     }
   }
   for (let tent = 0; ; tent++) {
@@ -3262,7 +3309,7 @@ async function etapaTexto(s, v) {
     audio = await decodificar(await blob.arrayBuffer(), 'Vídeo sem áudio');
   }
   v.ouvindo = true; s.pinta(v);
-  LIM.transc.n = turboLigado() ? 3 : 1;
+  LIM.transc.n = turboLigado() && groqLivre() ? 3 : gemTranscLigado() ? 2 : 1;
   const tr = await comLimite(LIM.transc, () => transcreverMelhor(audio));
   v.ouvindo = false;
   v.transcricao = tr.texto;
