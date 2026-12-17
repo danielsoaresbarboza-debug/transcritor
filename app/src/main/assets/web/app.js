@@ -1493,6 +1493,51 @@ function dividirPartes(s, mapa, imagens) {
   if (atual.length) partes.push(atual);
   return partes;
 }
+// capas inteiras (9:16, sem cortar nada) em grade 7×3 = 21 por arquivo, com o número do post embaixo.
+// 1560×1302 px: dentro do limite que Claude, ChatGPT e Gemini leem sem reduzir.
+const CAPA = { cols: 7, lin: 3, tw: 216, th: 384, rot: 30, gap: 6, topo: 36 };
+const GR_CURTO = { top: 'TOP', fora: 'FORA', normal: 'NORMAL', abaixo: 'ABAIXO', recente: 'RECENTE', sem: '' };
+async function mosaicosDeCapas(capas, perfil) {
+  const C = CAPA, porArq = C.cols * C.lin, saida = [];
+  for (let i = 0; i < capas.length; i += porArq) {
+    const parte = capas.slice(i, i + porArq);
+    const lin = Math.ceil(parte.length / C.cols);
+    const W = C.cols * C.tw + (C.cols + 1) * C.gap;
+    const H = C.topo + lin * (C.th + C.rot) + (lin + 1) * C.gap;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#101014'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#ffffff'; g.font = "700 18px system-ui, sans-serif"; g.textBaseline = 'middle';
+    const ini = parte[0].v.num, fim = parte[parte.length - 1].v.num;
+    g.fillText(`@${perfil} · capas dos posts #${ini} a #${fim} · o número embaixo de cada capa é o #N do brutos.md · TOP/FORA/ABAIXO = grupo de desempenho`, C.gap + 4, C.topo / 2 + 2);
+    for (let k = 0; k < parte.length; k++) {
+      const { v, blob } = parte[k];
+      const x = C.gap + (k % C.cols) * (C.tw + C.gap);
+      const y = C.topo + C.gap + Math.floor(k / C.cols) * (C.th + C.rot + C.gap);
+      let ok = false;
+      if (blob) {
+        try {
+          const bm = await createImageBitmap(blob);
+          // imagem inteira dentro do quadro (sem recorte: nenhum texto da capa fica de fora)
+          const esc2 = Math.min(C.tw / bm.width, C.th / bm.height);
+          const dw = bm.width * esc2, dh = bm.height * esc2;
+          g.fillStyle = '#000'; g.fillRect(x, y, C.tw, C.th);
+          g.drawImage(bm, x + (C.tw - dw) / 2, y + (C.th - dh) / 2, dw, dh);
+          bm.close && bm.close(); ok = true;
+        } catch (e) {}
+      }
+      if (!ok) { g.fillStyle = '#26262e'; g.fillRect(x, y, C.tw, C.th); g.fillStyle = '#8E8C98'; g.font = '600 18px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText('capa não coletada', x + C.tw / 2, y + C.th / 2); g.textAlign = 'left'; }
+      const dx = v.desemp ? String(v.desemp.x).replace('.', ',') + '×' : '';
+      const rot = [`#${v.num}`, GR_CURTO[v.grupo] || '', dx, ehCarr(v) ? 'carrossel' : ''].filter(Boolean).join('  ');
+      g.fillStyle = v.grupo === 'top' || v.grupo === 'fora' ? '#FFB066' : v.grupo === 'abaixo' ? '#A9CBFF' : '#ffffff';
+      g.font = '800 18px system-ui, sans-serif';
+      g.fillText(rot, x + 4, y + C.th + C.rot / 2 + 1, C.tw - 8);
+    }
+    const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.86));
+    saida.push({ nome: `capas-${pad2(saida.length + 1)}.jpg`, blob, posts: parte.map((c) => c.v) });
+  }
+  return saida;
+}
 async function relatorioIA(s, itens) {
   if (!temIA()) return { md: null, erro: 'Sem chave do Gemini ou do Groq em Ajustes: o relatório da IA não foi gerado.' };
   try {
@@ -1515,18 +1560,36 @@ async function exportarPacote() {
     itens.forEach((v, k) => { v.num = k + 1; });
     const arquivos = [];
     rotulo.textContent = 'Juntando as imagens…';
+    // imagens só em mosaicos, pensados para a IA ler (nada de arquivo solto por capa)
+    const capas = [];
     for (const v of itens) {
       const r = await IDB.pegar(v.codigo);
       if (r && r.trechos && !(v.trechos && v.trechos.length)) v.trechos = r.trechos;
       v.imagens = [];
-      v.capaColetada = !!(r && (r.arquivos || []).some((x) => /^capa\./.test(x.nome)));
-      for (const x of (r && r.arquivos) || []) {
-        const quer = /^capa\./.test(x.nome) ? o.headline || o.prints : /^pag-/.test(x.nome) ? o.headline || o.prints : /^print-/.test(x.nome) ? o.prints : false;
-        if (!quer) continue;
-        const caminho = `imagens/${pad2(v.num)}-${v.codigo}/${x.nome}`;
-        arquivos.push({ nome: caminho, blob: x.blob });
-        v.imagens.push(caminho);
+      const arqs = (r && r.arquivos) || [];
+      const capa = arqs.find((x) => /^capa\./.test(x.nome)) || arqs.find((x) => /^pag-0*1\./.test(x.nome));
+      v.capaColetada = !!capa;
+      if (o.headline) capas.push({ v, blob: capa ? capa.blob : null });
+      const ordNum = (n) => parseInt((n.match(/\d+/) || ['0'])[0], 10);
+      if (o.prints && !ehCarr(v)) {
+        const pr = arqs.filter((x) => /^print-/.test(x.nome)).sort((x, y) => ordNum(x.nome) - ordNum(y.nome));
+        const tiles = pr.map((x) => { const q = (v.prints || []).find((z) => z.nome === x.nome); return { blob: x.blob, rot: q ? fmtT(q.t) : '' }; });
+        const mos = tiles.length ? await montarMosaicos(tiles, false) : [];
+        mos.forEach((m, k) => { const nome = `prints/${pad2(v.num)}-${v.codigo}${mos.length > 1 ? '-' + 'abcdefghij'[k] : ''}.jpg`; arquivos.push({ nome, blob: m.blob }); v.imagens.push(`Prints: ${nome}`); });
       }
+      if ((o.headline || o.prints) && ehCarr(v)) {
+        const pg = arqs.filter((x) => /^pag-/.test(x.nome)).sort((x, y) => ordNum(x.nome) - ordNum(y.nome));
+        const mos = pg.length ? await montarMosaicos(pg.map((x) => ({ blob: x.blob, rot: 'p.' + ordNum(x.nome) })), true) : [];
+        mos.forEach((m, k) => { const nome = `paginas/${pad2(v.num)}-${v.codigo}${mos.length > 1 ? '-' + 'abcdefghij'[k] : ''}.jpg`; arquivos.push({ nome, blob: m.blob }); v.imagens.push(`Páginas: ${nome}`); });
+      }
+    }
+    if (capas.length) {
+      rotulo.textContent = 'Montando os mosaicos das capas…';
+      const mc = await mosaicosDeCapas(capas, s.perfil.nome);
+      mc.forEach((m) => {
+        arquivos.unshift({ nome: 'capas/' + m.nome, blob: m.blob });
+        m.posts.forEach((v, k) => v.imagens.unshift(`Capa: capas/${m.nome}, quadro ${k + 1} (rótulo #${v.num})`));
+      });
     }
     rotulo.textContent = 'Montando o arquivo bruto…';
     const ctx = { perfil: s.perfil, itens, opcoes: o, medianas: o.metricas ? s.medianas : null, lote: s.lote, geradoEm: Date.now() };
@@ -1535,13 +1598,6 @@ async function exportarPacote() {
     if (o.metricas) textos.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(itens, o)], { type: 'text/csv' }) });
     if (pref.enxuto === 's') textos.push({ nome: 'enxuto.md', blob: new Blob([gerarMdIA(s, itens.map((v, i) => ({ v, i })), {}, 1, 1)], { type: 'text/markdown' }) });
     let nota = '';
-    if (o.prints) {
-      rotulo.textContent = 'Montando os mosaicos…';
-      try {
-        const { imagens } = await mosaicosDaSessao(s, (t) => { rotulo.textContent = t; });
-        imagens.forEach((im) => arquivos.push({ nome: 'mosaicos/' + im.nome, blob: im.blob }));
-      } catch (e) {}
-    }
     if (o.insights) {
       rotulo.textContent = 'A IA está analisando…';
       const r = await relatorioIA(s, itens);

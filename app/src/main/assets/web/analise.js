@@ -391,7 +391,7 @@
     const l = [
       `# Dados brutos · @${p.nome || ''}`,
       `Gerado em ${new Date(c.geradoEm || Date.now()).toLocaleString('pt-BR')} · ${itens.length} post${itens.length === 1 ? '' : 's'}${c.lote ? ` · lote ${c.lote}` : ''}`, '',
-      '> Arquivo bruto: headlines, legendas e transcrições estão exatamente como foram coletadas, no idioma original. Nada foi resumido, traduzido, cortado ou reescrito. Interpretações da IA, quando pedidas, ficam em outro arquivo (relatorio-ia.md).', '',
+      '> Arquivo bruto: headlines, legendas e transcrições estão exatamente como foram coletadas, no idioma original. Nada foi resumido, traduzido, cortado ou reescrito. Interpretações da IA, quando pedidas, ficam em outro arquivo (relatorio-ia.md). As capas estão nos mosaicos capas/capas-NN.jpg (21 por arquivo, capa inteira), com o número #N de cada post embaixo da capa.', '',
     ];
     if (o.metricas && c.medianas) {
       const m = c.medianas;
