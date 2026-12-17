@@ -340,6 +340,11 @@ ipcMain.on('assinc', (e, nome, args) => {
   try { assinc[nome] && Promise.resolve(assinc[nome](...(args || []))).catch((err) => log('erro', nome, String(err && err.stack))); } catch (err) { log('erro', nome, String(err && err.stack)); }
 });
 
+// a página escondida do Instagram fica atrás do app: sem isto o Windows a trata como "invisível" e ela para de rolar
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.whenReady().then(() => { servidor(); criar(); });
 app.on('window-all-closed', () => app.quit());
 process.on('uncaughtException', (e) => { log('exceção', String(e && e.stack || e)); try { dialog.showErrorBox('Transcritor', String(e && e.stack || e)); } catch (x) {} });

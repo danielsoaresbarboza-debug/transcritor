@@ -416,6 +416,7 @@ function erroDaPagina(e) {
 
 // perfil que está aberto agora na página escondida (para "Carregar mais" continuar de onde parou)
 let capPerfil = '';
+let capApi = null;
 function capturarPerfil(nome, alvo, continuar, opc) {
   const o = opc || {};
   return exclusivo(async () => {
@@ -430,9 +431,33 @@ function capturarPerfil(nome, alvo, continuar, opc) {
     const inicio = Date.now();
     const limite = o.tempo || (reabrir && continuar ? 90000 : 50000);
     let ultimo = -1, parado = 0, fim = false;
+    if (reabrir || !capApi || capApi.nome !== nome) capApi = { nome, pk: null, max: null, acabou: false, ligado: false };
+    // reserva: quando a rolagem para de trazer posts (no PC a página escondida às vezes não rola),
+    // pede a próxima página do feed pelo mesmo endereço que o site usa ao rolar, no mesmo ritmo
+    const paginaApi = async () => {
+      if (capApi.acabou) return false;
+      if (!capApi.pk) {
+        const j = await ig(`api/v1/users/web_profile_info/?username=${encodeURIComponent(nome)}`);
+        capApi.pk = j && j.data && j.data.user && j.data.user.id;
+        if (!capApi.pk) { capApi.acabou = true; return false; }
+      }
+      const j = await ig(`api/v1/feed/user/${capApi.pk}/?count=12${capApi.max ? '&max_id=' + encodeURIComponent(capApi.max) : ''}`);
+      capApi.max = j.next_max_id || null;
+      if (!j.more_available || !capApi.max) capApi.acabou = true;
+      return true;
+    };
     while (Date.now() - inicio < limite) {
-      await dormir(1500);
+      await dormir(capApi.ligado ? 1800 : 1500);
       A.igPedirEstado();
+      if (capApi.ligado) {
+        try { await paginaApi(); } catch (e) { if (e instanceof ErroLimite) { fim = true; break; } capApi.acabou = true; }
+        await esperar(() => false, 400);
+        const n2 = itens().length;
+        if (o.aoProgresso) o.aoProgresso(n2);
+        if (n2 >= alvo || (o.parar && o.parar())) break;
+        if (capApi.acabou) { fim = true; break; }
+        continue;
+      }
       const n = itens().length;
       if (!meus().length && Date.now() - inicio > 4000) {
         const err = erroDaPagina(cap.estado);
@@ -444,7 +469,8 @@ function capturarPerfil(nome, alvo, continuar, opc) {
       if (meus().length) {
         if (n === ultimo) {
           parado++;
-          if (parado === 3 || parado === 6) {
+          if (parado === 3 && !capApi.acabou) { capApi.ligado = true; continue; }
+          if (parado === 6) {
             // o Instagram às vezes só carrega mais se a página subir e descer de novo
             if (A.igRolarVolta) { A.igRolarVolta(); continue; }
           }
