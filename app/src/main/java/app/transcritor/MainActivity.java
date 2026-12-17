@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.view.HapticFeedbackConstants;
+import android.view.View;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
@@ -85,6 +86,7 @@ public class MainActivity extends Activity {
 
         FrameLayout raiz = new FrameLayout(this);
         ig = new WebView(this);
+        try { ig.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); } catch (Throwable ignored) { }
         web = new WebView(this);
         web.setBackgroundColor(0xFF0E0E12);
         raiz.addView(ig, new FrameLayout.LayoutParams(-1, -1));
@@ -474,8 +476,31 @@ public class MainActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
+    private String acaoPendente = null;
+    private volatile boolean emTrabalho = false;
+
+    // fora da tela, o Android avisa a página do Instagram que ela ficou invisível e ela para de carregar.
+    // Enquanto há leitura em andamento, a página escondida continua "visível" para seguir carregando.
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (emTrabalho && ig != null) {
+            ig.postDelayed(() -> {
+                try { ig.onResume(); ig.resumeTimers(); ig.dispatchWindowVisibilityChanged(View.VISIBLE); } catch (Exception ignored) { }
+            }, 400);
+        }
+    }
+
     private void tratarIntent(Intent intent) {
         if (intent == null) return;
+        String acao = intent.getStringExtra("acao");
+        String abrir = intent.getStringExtra("abrir");
+        if (acao != null || abrir != null) {
+            String c = acao != null ? "window.pararTudo && pararTudo()" : "window.abrirDoAviso && abrirDoAviso(" + JSONObject.quote(abrir) + ")";
+            intent.removeExtra("acao"); intent.removeExtra("abrir");
+            if (paginaPronta) js(c); else acaoPendente = c;
+            return;
+        }
         String tipo = intent.getType() == null ? "" : intent.getType();
         boolean midia = tipo.startsWith("video/") || tipo.startsWith("audio/");
         if (midia && Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
@@ -495,6 +520,7 @@ public class MainActivity extends Activity {
     }
 
     private void entregarCompartilhado() {
+        if (paginaPronta && acaoPendente != null) { String c = acaoPendente; acaoPendente = null; js(c); }
         if (paginaPronta && arquivosPendentes != null) {
             String a = arquivosPendentes;
             arquivosPendentes = null;
@@ -584,6 +610,29 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean semEconomia() {
+            try {
+                android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+                return pm.isIgnoringBatteryOptimizations(getPackageName());
+            } catch (Exception e) { return true; }
+        }
+
+        @JavascriptInterface
+        public void pedirSemEconomia() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()));
+                    startActivity(i);
+                } catch (Exception e) {
+                    try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void trabalhando(boolean sim) { emTrabalho = sim; }
+
+        @JavascriptInterface
         public void notificar(String tipo, String titulo, String texto, int atual, int total) {
             runOnUiThread(() -> {
                 try {
@@ -603,6 +652,9 @@ public class MainActivity extends Activity {
                         stopService(new Intent(MainActivity.this, Trabalho.class));
                         nm.cancel(Trabalho.ID_PROGRESSO);
                         nm.notify(Trabalho.ID_PRONTO, Trabalho.pronto(MainActivity.this, titulo, texto));
+                    } else if (tipo != null && tipo.startsWith("pronto:")) {
+                        int cod = (Trabalho.seqPronto++) % 40;
+                        nm.notify(Trabalho.ID_PRONTO + 10 + cod, Trabalho.pronto(MainActivity.this, titulo, texto, tipo.substring(7), cod));
                     } else if ("parar".equals(tipo)) {
                         stopService(new Intent(MainActivity.this, Trabalho.class));
                         nm.cancel(Trabalho.ID_PROGRESSO);

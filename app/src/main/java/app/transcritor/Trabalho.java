@@ -25,12 +25,12 @@ public class Trabalho extends Service {
     static void criarCanais(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm.getNotificationChannel(CANAL_PROGRESSO) == null) {
-            NotificationChannel p = new NotificationChannel(CANAL_PROGRESSO, "Progresso da transcrição", NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel p = new NotificationChannel(CANAL_PROGRESSO, "Progresso (leitura e transcrição)", NotificationManager.IMPORTANCE_LOW);
             p.setShowBadge(false);
             nm.createNotificationChannel(p);
         }
         if (nm.getNotificationChannel(CANAL_PRONTO) == null) {
-            NotificationChannel f = new NotificationChannel(CANAL_PRONTO, "Transcrições prontas", NotificationManager.IMPORTANCE_DEFAULT);
+            NotificationChannel f = new NotificationChannel(CANAL_PRONTO, "Tarefas prontas", NotificationManager.IMPORTANCE_DEFAULT);
             nm.createNotificationChannel(f);
         }
     }
@@ -41,9 +41,20 @@ public class Trabalho extends Service {
         return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    private static PendingIntent abrirCom(Context c, String chave, String valor, int codigo) {
+        Intent i = new Intent(c, MainActivity.class);
+        i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        i.putExtra(chave, valor);
+        return PendingIntent.getActivity(c, codigo, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    static int seqPronto = 0;
+
     static Notification progresso(Context c, String titulo, String texto, int atual, int total) {
         criarCanais(c);
+        Notification.Action parar = new Notification.Action.Builder(null, "Parar", abrirCom(c, "acao", "parar", 7)).build();
         return new Notification.Builder(c, CANAL_PROGRESSO)
+                .addAction(parar)
                 .setSmallIcon(R.drawable.ic_frente)
                 .setContentTitle(titulo)
                 .setContentText(texto)
@@ -56,14 +67,19 @@ public class Trabalho extends Service {
     }
 
     static Notification pronto(Context c, String titulo, String texto) {
+        return pronto(c, titulo, texto, null, 0);
+    }
+
+    static Notification pronto(Context c, String titulo, String texto, String alvo, int codigo) {
         criarCanais(c);
         return new Notification.Builder(c, CANAL_PRONTO)
                 .setSmallIcon(R.drawable.ic_frente)
                 .setContentTitle(titulo)
                 .setContentText(texto)
+                .setStyle(new Notification.BigTextStyle().bigText(texto))
                 .setAutoCancel(true)
                 .setCategory(Notification.CATEGORY_STATUS)
-                .setContentIntent(abrirApp(c))
+                .setContentIntent(alvo == null ? abrirApp(c) : abrirCom(c, "abrir", alvo, 100 + codigo))
                 .build();
     }
 

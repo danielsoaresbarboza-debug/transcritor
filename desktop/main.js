@@ -243,7 +243,15 @@ const assinc = {
     if (!janela) return;
     if (tipo === 'inicio' || tipo === 'progresso') janela.setProgressBar(total ? Math.max(0.02, atual / total) : 2);
     else janela.setProgressBar(-1);
-    if (tipo === 'fim') { try { new Notification({ title: titulo, body: texto }).show(); } catch (e) {} janela.flashFrame && janela.flashFrame(true); }
+    if (tipo === 'fim' || String(tipo).startsWith('pronto:')) {
+      try {
+        const n = new Notification({ title: titulo, body: texto });
+        const alvo = String(tipo).startsWith('pronto:') ? String(tipo).slice(7) : '';
+        n.on('click', () => { try { janela.show(); janela.focus(); if (alvo) jsApp(`window.abrirDoAviso && abrirDoAviso(${JSON.stringify(alvo)})`); } catch (e) {} });
+        n.show();
+      } catch (e) {}
+      janela.flashFrame && janela.flashFrame(true);
+    }
   },
   groq: async (id, wav64, chave, idioma) => {
     const fd = new FormData();

@@ -451,7 +451,8 @@
   }
 
   // ---------- 8. relatório da IA (camada separada; cita os posts pelo número) ----------
-  function pedidoRelatorio(itens) {
+  function pedidoRelatorio(itens, opc) {
+    const comImg = opc && opc.imagens;
     const corta = (t, n) => { const u = umaLinha(t); return u.length > n ? u.slice(0, n) + '…' : u; };
     const linhas = itens.map((v, i) => {
       const num = v.num || i + 1;
@@ -468,8 +469,9 @@ Tarefa (responda em português do Brasil, só JSON):
 1. "traducoes": para cada post cujo texto da capa NÃO está em português, a tradução literal para o português. Não traduza os que já estão em português.
 2. "modelos": agrupe as headlines em modelos (fórmulas), como "Lista numerada de X", "O erro que…", "Pare de…". Cada post deve entrar em exatamente um modelo; use "Outros" se não couber. Não deixe nenhum post de fora.
 3. "top_vs_fracos": diferenças concretas entre os posts top/fora e os abaixo (tamanho e tipo da headline, gancho da fala, formato, duração). Cite os números dos posts.
-4. "conclusoes": até 6 conclusões práticas, citando os números dos posts que as sustentam. Não invente dados que não estão acima.
-Formato: {"traducoes":[{"n":1,"pt":"..."}],"modelos":[{"nome":"...","descricao":"até 20 palavras","posts":[1,2]}],"top_vs_fracos":["..."],"conclusoes":["..."]}`;
+4. "conclusoes": até 6 conclusões práticas, citando os números dos posts que as sustentam. Não invente dados que não estão acima.${comImg ? `
+5. "visual": as imagens anexas são mosaicos das capas, com o #N de cada post embaixo (e uma comparação melhores × fracos). Descreva padrões visuais concretos (rosto ou não, cores, quantidade e tamanho do texto, posição da headline, fundo), comparando os melhores com os fracos e citando os números.` : ''}
+Formato: {"traducoes":[{"n":1,"pt":"..."}],"modelos":[{"nome":"...","descricao":"até 20 palavras","posts":[1,2]}],"top_vs_fracos":["..."],"conclusoes":["..."]${comImg ? ',"visual":["..."]' : ''}}`;
   }
   function mdRelatorio(j, itens, c) {
     const ctx = c || {};
@@ -504,6 +506,7 @@ Formato: {"traducoes":[{"n":1,"pt":"..."}],"modelos":[{"nome":"...","descricao":
     if (faltam.length) l.push('### Sem modelo definido pela IA (' + faltam.length + ')', 'Posts: ' + faltam.map(rot).join(', '), '');
     const lista = (t, xs) => { if (Array.isArray(xs) && xs.length) { l.push(`## ${t}`, ...xs.map((x) => `- ${umaLinha(x)}`), ''); } };
     lista('Top × fracos', j && j.top_vs_fracos);
+    lista('Visual das capas', j && j.visual);
     lista('Conclusões', j && j.conclusoes);
     return l.join('\n');
   }

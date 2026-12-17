@@ -48,6 +48,11 @@
         <button type="button" data-q="100">100</button>
         <button type="button" data-q="200">200</button>
       </div>
+      <div class="rotulo">Quando terminar de ler</div>
+      <div class="segmentos" data-grupo="aoTerminar" aria-label="Quando terminar de ler">
+        <button type="button" data-v="ler">Só mostrar</button>
+        <button type="button" data-v="top">Já baixar o Top 20</button>
+      </div>
       <button class="primario" type="submit" id="btn-buscar">
         <span>Buscar posts</span>
         <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
@@ -233,6 +238,7 @@
       <button type="button" data-f="video">Vídeos</button>
       <button type="button" data-f="carrossel">Carrosséis</button>
       <button type="button" data-f="novos">Novos</button>
+      <span class="mini-ctl segmentos" data-grupo="mini" aria-label="Tamanho das miniaturas"><button type="button" data-v="p" aria-label="Miniaturas pequenas">▪</button><button type="button" data-v="m" aria-label="Miniaturas médias">◼</button><button type="button" data-v="g" aria-label="Miniaturas grandes">⬛</button></span>
     </div>
     <div class="grade" id="grade"></div>
     <button type="button" class="secundario carregar oculto" id="btn-carregar"><span>Carregar mais posts</span></button>
@@ -392,6 +398,42 @@
   <p class="nota" id="erro-det"></p>
   <button class="primario" id="btn-ver-ig" type="button"><span>Ver o que o Instagram mostrou</span></button>
   <button class="link centro" id="btn-tentar" type="button">Tentar de novo</button>
+</div>
+
+<button type="button" class="pilula oculto" id="pilula" aria-label="Tarefas em andamento"><i></i><span id="pilula-txt"></span></button>
+
+<div class="folha" id="f-tarefas">
+  <div class="alca"></div>
+  <h2>Tarefas</h2>
+  <p class="nota">Pode sair do app: a notificação mostra o progresso e avisa quando cada uma termina.</p>
+  <div id="lista-tarefas"></div>
+  <button class="link centro oculto" id="btn-parar-tudo" type="button">Parar tudo</button>
+</div>
+
+<div class="folha" id="f-bateria">
+  <div class="alca"></div>
+  <h2>Deixar trabalhar em segundo plano</h2>
+  <p>Alguns celulares (Xiaomi, Samsung, Motorola) fecham apps em segundo plano para economizar bateria, mesmo com a notificação ativa.</p>
+  <p class="nota">Toque abaixo e escolha <b>Permitir</b> (ou "Sem restrições") para o Transcritor continuar lendo e transcrevendo com a tela desligada.</p>
+  <button class="primario" id="btn-bateria" type="button"><span>Ajustar economia de bateria</span></button>
+  <button class="link centro" type="button" onclick="fecharFolhas()">Agora não</button>
+</div>
+
+<div class="folha" id="f-baixar">
+  <div class="alca"></div>
+  <h2>O que baixar?</h2>
+  <div class="lista-acoes">
+    <button type="button" class="acao-linha" data-bx="tudo"><b>Tudo</b><small>zip com brutos, tabela, capas, prints e relatório (se marcado)</small></button>
+    <button type="button" class="acao-linha" data-bx="brutos"><b>Só os textos brutos</b><small>brutos.md: headlines, legendas e transcrições integrais</small></button>
+    <button type="button" class="acao-linha" id="bx-relatorio" data-bx="relatorio"><b>Só o relatório da IA</b><small>arquivo separado</small></button>
+    <button type="button" class="acao-linha" data-bx="capas"><b>Só as capas</b><small>mosaicos de 21 capas + comparação melhores × fracos</small></button>
+    <button type="button" class="acao-linha" id="bx-csv" data-bx="csv"><b>Só a tabela</b><small>dados.csv com os números de cada post</small></button>
+  </div>
+</div>
+
+<div class="folha" id="f-previa">
+  <div class="alca"></div>
+  <div id="previa"></div>
 </div>
 
 <div class="aviso" id="aviso"></div>

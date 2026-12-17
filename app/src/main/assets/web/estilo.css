@@ -500,3 +500,55 @@ html.larg-l{--larg:100vw}
 @media (min-width:768px){.tec-ops{grid-template-columns:repeat(3,1fr)}}
 @media (min-width:1100px){.tec-ops{grid-template-columns:repeat(6,1fr)}.teclado{border-radius:22px 22px 0 0}}
 @media (prefers-reduced-motion:reduce){.girando-chip{animation:none}}
+
+/* ============ v1.0.27: tarefas em segundo plano, prévia, ficha recolhível, miniaturas ============ */
+.pilula{position:fixed;z-index:12;top:calc(var(--topo) + 8px);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;max-width:calc(100% - 120px);min-height:36px;padding:0 14px;border-radius:999px;background:#22222A;border:1px solid var(--borda2);box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12.5px;font-weight:700;color:var(--texto)}
+.pilula span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pilula i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.pilula.ativo i{background:var(--a1);animation:pulsar 1.2s infinite}
+.tarefa{display:flex;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid var(--borda)}
+.tarefa>div{flex:1;min-width:0}
+.tarefa b{display:block;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tarefa small{display:block;font-size:12.5px;color:var(--mudo);margin-top:2px}
+.tarefa.t-lendo small,.tarefa.t-rodando small{color:#F5A35C}
+.tarefa.t-erro small{color:#FF8A8A}
+.mini-bt{flex:none;min-height:38px;min-width:44px;padding:0 12px;border-radius:11px;background:var(--sup2);border:1px solid var(--borda2);font-size:13px;font-weight:700}
+.vazio-tarefas{color:var(--mudo);font-size:14px;line-height:1.5;padding:8px 0}
+#lista-tarefas{max-height:52vh;overflow:auto;margin:6px 0 4px}
+/* ficha recolhível */
+.ficha-resumo{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px;text-align:left;font-size:13.5px;color:var(--mudo)}
+.ficha-resumo b{color:var(--texto)}
+.ficha-resumo i{flex:none;font-style:normal;font-size:12.5px;font-weight:700;color:var(--a1)}
+.ficha:not(.aberta) .ficha-mais{display:none}
+.ficha.aberta .ficha-resumo{margin-bottom:6px}
+/* prévia */
+.pv-topo{display:flex;gap:12px;align-items:flex-start;margin-bottom:10px}
+.pv-topo img{width:84px;aspect-ratio:9/14;object-fit:cover;border-radius:10px;flex:none}
+.pv-topo b{display:block;font-size:16px;margin-bottom:4px}
+.pv-topo small{display:block;font-size:12.5px;color:var(--mudo);margin-top:3px}
+.pv-nums{margin-bottom:6px}
+.pv-texto{white-space:pre-wrap;font-size:14px;line-height:1.45;max-height:26vh;overflow:auto;background:var(--fundo);border:1px solid var(--borda);border-radius:12px;padding:10px 12px;margin:4px 0 10px}
+.pv-bts{display:flex;gap:8px;margin-top:6px}
+.pv-bts .secundario{flex:1;height:52px;font-size:14px}
+.pv-bts .primario{flex:1;margin:0;height:52px}
+#f-previa{max-height:88vh;overflow:auto}
+.vid{-webkit-touch-callout:none;user-select:none}
+/* miniaturas: P/M/G */
+.mini-ctl{display:inline-flex;gap:2px;padding:3px;border-radius:999px;margin-left:auto}
+.mini-ctl button{flex:none;width:36px;height:30px;border-radius:999px;font-size:11px}
+.chip.capas{color:var(--texto)}
+html.mini-p .grade{grid-template-columns:repeat(5,1fr);gap:5px}
+html.mini-g .grade{grid-template-columns:repeat(2,1fr)}
+@media (min-width:768px){html.mini-p .grade{grid-template-columns:repeat(7,1fr)}html.mini-g .grade{grid-template-columns:repeat(3,1fr)}}
+@media (min-width:1100px){html.mini-p .grade{grid-template-columns:repeat(9,1fr)}html.mini-g .grade{grid-template-columns:repeat(4,1fr)}}
+html.mini-p .vid .curva{font-size:9.5px;padding:2px 5px}
+html.mini-p .vid .info{font-size:10px}
+@media (prefers-reduced-motion:reduce){.pilula.ativo i{animation:none}}
+html.com-pilula .topo{padding-top:calc(var(--topo) + 56px)}
+.pilula{top:calc(var(--topo) + 10px)}
+.pv-nums{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:14px;color:var(--mudo)}
+.pv-nums b{color:var(--texto)}
+.mini-ctl button{width:32px}
+html.mini-p .vid .novo{display:none}
+html.mini-p .vid .dur,html.mini-p .vid .views{display:none}
+html.mini-p .vid .curva{white-space:nowrap;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis}

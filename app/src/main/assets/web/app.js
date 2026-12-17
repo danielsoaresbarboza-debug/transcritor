@@ -15,7 +15,7 @@ const cdn = (u) => (u ? '/cdn?u=' + encodeURIComponent(u) : '');
 // ---------- preferências ----------
 function ler(k, padrao) { try { const v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch (e) { return padrao; } }
 function gravar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-const pref = Object.assign({ texto: 'n', largura: 'a', enxuto: 'n', visao: 'ranking', tecAberto: false, gemini: '', qtd: 200, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
+const pref = Object.assign({ texto: 'n', largura: 'a', enxuto: 'n', aoTerminar: 'ler', mini: 'm', fichaAberta: false, visao: 'ranking', tecAberto: false, gemini: '', qtd: 200, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
 if (!pref.qtd || pref.qtd < 50) pref.qtd = 200;
 pref.saida = Object.assign({ headline: true, legenda: true, transcricao: true, prints: false, insights: false, metricas: true }, pref.saida || {});
 const turboLigado = () => !!(pref.turbo && pref.chave && A.groq);
@@ -69,6 +69,7 @@ function pintarAbas(nome) {
 }
 function ir(nome) {
   pintarAbas(nome);
+  setTimeout(() => { try { pintarTarefas(true); } catch (e) {} }, 0);
   if (nome === telaAtual) return;
   const de = $('#v-' + telaAtual), para = $('#v-' + nome);
   de.classList.remove('ativa');
@@ -129,6 +130,7 @@ function pintarAjustes() {
   $$('[data-grupo="prints"] button').forEach((b) => b.classList.toggle('sel', +b.dataset.v === pref.prints));
   $$('[data-grupo="texto"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.texto));
   $$('[data-grupo="largura"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.largura));
+  ['aoTerminar', 'mini', 'enxuto'].forEach((g) => $$(`[data-grupo="${g}"] button`).forEach((b) => b.classList.toggle('sel', b.dataset.v === pref[g])));
   $('#chk-texto').checked = !!pref.lerTexto;
   $('#chk-turbo').checked = !!pref.turbo;
   $('#in-chave').value = pref.chave || '';
@@ -145,7 +147,9 @@ $$('[data-grupo] button').forEach((b) => b.addEventListener('click', () => {
 // aparência: tamanho do texto e largura do conteúdo (classes no <html>)
 function aplicarAparencia() {
   const h = document.documentElement;
-  h.classList.remove('txt-p', 'txt-g', 'larg-c', 'larg-l');
+  h.classList.remove('txt-p', 'txt-g', 'larg-c', 'larg-l', 'mini-p', 'mini-g');
+  if (pref.mini === 'p') h.classList.add('mini-p');
+  if (pref.mini === 'g') h.classList.add('mini-g');
   if (pref.texto === 'p') h.classList.add('txt-p');
   if (pref.texto === 'g') h.classList.add('txt-g');
   if (pref.largura === 'c') h.classList.add('larg-c');
@@ -459,9 +463,9 @@ function deItem(it) {
   };
 }
 
-async function buscarPerfil(nome, qtd, aoProgresso) {
+async function buscarPerfil(nome, qtd, aoProgresso, parar) {
   if (temCaptura()) {
-    return capturarPerfil(nome, qtd, false, { tempo: 40000 + qtd * 1300, paciencia: 12, aoProgresso });
+    return capturarPerfil(nome, qtd, false, { tempo: 40000 + qtd * 1300, paciencia: 12, aoProgresso, parar });
   }
   return buscarPerfilApi(nome, qtd);
 }
@@ -503,54 +507,213 @@ async function buscarPerfilApi(nome, qtd) {
 let ultimaBusca = '';
 $('#btn-ver-ig').addEventListener('click', () => { fecharFolhas(); A.igMostrar && A.igMostrar(true); });
 $('#btn-tentar').addEventListener('click', () => { fecharFolhas(); if (ultimaBusca) buscar(ultimaBusca); });
-async function buscar(nome) {
-  const btn = $('#btn-buscar');
-  if (btn.disabled) return;
+function buscar(nome) {
   if (!A.logado()) { depoisDoLogin = () => buscar(nome); abrirFolha('f-login'); return; }
-  btn.disabled = true;
-  btn.insertAdjacentHTML('beforeend', '<i class="girando"></i>');
-  $('#form-busca').classList.add('carregando');
   A.toque();
-  aviso(`Abrindo o perfil… vou ler até ${pref.qtd} posts`);
-  let ultimoAviso = 0;
-  const progresso = (n) => { if (Date.now() - ultimoAviso > 2500) { ultimoAviso = Date.now(); aviso(`Lendo o perfil… ${n} de ${pref.qtd} posts`); } };
-  try {
-    const r = await buscarPerfil(nome, pref.qtd, progresso);
-    E.perfil = r.perfil; E.capturados = r.videos.length;
-    const guardado = await perfilGuardado(nome);
-    const vistos = new Set(r.videos.map((v) => v.codigo));
-    const antigos = guardado ? guardado.videos.filter((v) => !vistos.has(v.codigo) && (!r.videos.length || (v.data || 0) < Math.min(...r.videos.map((x) => x.data || Infinity)))) : [];
-    E.videos = [...r.videos, ...antigos];
-    E.lotesTam = [Math.max(pref.qtd, Math.min(r.videos.length, pref.qtd))];
-    if (guardado && guardado.tam && antigos.length) E.lotesTam = guardado.tam.slice();
-    E.loteSel = 1;
-    marcarNovos();
-    classificar();
-    E.sel = new Set(((E.lotes[0] && E.lotes[0].grupos.top) || []).map((v) => v.codigo));
-    filtro = 'tudo';
-    if (antigos.length) setTimeout(() => aviso(`Somei ${antigos.length} posts mais antigos que você já tinha lido`), 400);
-    guardarPerfil();
-    pintarVideos(r.limitado, r.fim);
-    ir('videos');
-    preaquecer();
-  } catch (e) {
-    if (e instanceof ErroLogin) { depoisDoLogin = () => buscar(nome); abrirFolha('f-login'); }
-    else if (e instanceof ErroPerfil) aviso(`Não encontrei @${nome}. Confira o @.`);
-    else if (e instanceof ErroPrivado) aviso(`@${nome} é privado`);
-    else {
-      ultimaBusca = nome;
-      $('#erro-msg').textContent = e instanceof ErroLimite
-        ? 'O Instagram pediu uma pausa para esta conta. Espere um pouco (às vezes algumas horas) e tente de novo.'
-        : (e.message || 'Algo deu errado.');
-      $('#erro-det').textContent = e.detalhe || (e instanceof ErroLimite ? 'Toque abaixo para ver se o Instagram está pedindo alguma confirmação.' : '');
-      abrirFolha('f-erro');
-    }
-  } finally {
-    btn.disabled = false;
-    const g = $('.girando', btn); g && g.remove();
-    $('#form-busca').classList.remove('carregando');
-  }
+  enfileirarPerfil(nome);
 }
+
+// ================= tarefas em segundo plano =================
+// leitura: um perfil por vez (a página do Instagram é uma só); processamento: uma sessão por vez.
+// As duas filas andam ao mesmo tempo: enquanto um perfil transcreve, o próximo já vai sendo lido.
+const FILA = [];          // leituras: {id, nome, qtd, baixarTop, estado, n, msg, abrir}
+const FILA_PROC = [];     // downloads esperando a sessão atual terminar: {id, nome, rotulo, montar}
+let filaSeq = 0, filaRodando = false, procRodando = false;
+const leituraAtiva = () => FILA.find((t) => t.estado === 'lendo');
+const sessaoAtiva = () => !!(E.sessao && !E.sessao.fim && E.rodando);
+function enfileirarPerfil(nome) {
+  nome = nome.replace(/^@/, '').trim().toLowerCase();
+  if (FILA.some((t) => t.nome === nome && (t.estado === 'fila' || t.estado === 'lendo'))) { aviso(`@${nome} já está na fila`); return; }
+  const ocupada = !!leituraAtiva() || FILA.some((t) => t.estado === 'fila');
+  const t = { id: ++filaSeq, nome, qtd: pref.qtd, baixarTop: pref.aoTerminar === 'top', estado: 'fila', n: 0, criada: Date.now(), abrir: !ocupada };
+  FILA.push(t);
+  aviso(ocupada ? `@${nome} entrou na fila · ${FILA.filter((x) => x.estado === 'fila').length}º` : `Lendo @${nome}… pode usar o app e sair dele, eu aviso quando terminar`);
+  pintarTarefas(); checarBateria();
+  rodarFila();
+}
+async function rodarFila() {
+  if (filaRodando) return;
+  filaRodando = true;
+  try {
+    for (;;) {
+      const t = FILA.find((x) => x.estado === 'fila');
+      if (!t) break;
+      t.estado = 'lendo'; t.n = 0; t.inicio = Date.now();
+      pintarTarefas(); notifGeral(true);
+      try {
+        const r = await buscarPerfil(t.nome, t.qtd, (n) => { t.n = n; pintarTarefas(true); notifGeral(); }, () => t.cancelar);
+        if (t.cancelar) { t.estado = 'cancelado'; continue; }
+        const g = await juntarComGuardado(t.nome, r, t.qtd);
+        t.estado = 'pronto'; t.total = g.videos.length; t.fim = Date.now();
+        const top = g.lotes[0] ? g.lotes[0].grupos.top.length : 0;
+        avisarPronto(`@${t.nome} pronto ✓`, `${g.videos.length} posts lidos · Top ${top} marcado${t.baixarTop ? ' · baixando o Top ' + top : ''} · toque para abrir`, '@' + t.nome);
+        if (t.baixarTop) enfileirarDownloadTop(t.nome, g);
+        // quem pediu e continua esperando na tela inicial vê o resultado na hora
+        if (t.abrir && telaAtual === 'inicio' && !$('.folha.on')) abrirPerfilPronto(t.nome);
+      } catch (e) {
+        if (e instanceof ErroLogin) { t.estado = 'fila'; depoisDoLogin = () => rodarFila(); filaRodando = false; pintarTarefas(); notifGeral(true); abrirFolha('f-login'); return; }
+        t.estado = 'erro';
+        t.msg = e instanceof ErroPerfil ? 'perfil não encontrado' : e instanceof ErroPrivado ? 'perfil privado' : e instanceof ErroLimite ? 'o Instagram pediu uma pausa' : (e.message || 'erro');
+        avisarPronto(`Não consegui ler @${t.nome}`, t.msg, 'tarefas');
+        if (e instanceof ErroLimite) { FILA.filter((x) => x.estado === 'fila').forEach((x) => { x.estado = 'erro'; x.msg = 'parado: o Instagram pediu uma pausa'; }); }
+      }
+      pintarTarefas(); notifGeral(true);
+    }
+  } finally { filaRodando = false; pintarTarefas(); notifGeral(true); }
+}
+// junta o que acabou de ler com o que já estava guardado do perfil e classifica os lotes
+async function juntarComGuardado(nome, r, qtd) {
+  const guardado = await perfilGuardado(nome);
+  const vistos = new Set(r.videos.map((v) => v.codigo));
+  const maisNovoAntigo = Math.min(...r.videos.map((x) => x.data || Infinity));
+  const antigos = guardado ? guardado.videos.filter((v) => !vistos.has(v.codigo) && (!r.videos.length || (v.data || 0) < maisNovoAntigo)) : [];
+  const videos = [...r.videos, ...antigos];
+  const tam = guardado && guardado.tam && antigos.length ? guardado.tam.slice() : [qtd];
+  const reg = { codigo: 'perfil:' + nome, em: Date.now(), perfil: r.perfil, videos: videos.map(paraItemLeve), tam, capturados: r.videos.length, limitado: r.limitado, fimFeed: r.fim, somados: antigos.length };
+  await IDB.guardar(reg).catch(() => {});
+  const copia = videos.map((v) => ({ ...v }));
+  const lotes = AN.dividirLotes(copia, tam).map((l) => Object.assign(l, AN.agruparLote(l.itens)));
+  return { videos: copia, lotes, reg };
+}
+async function abrirPerfilPronto(nome) {
+  const g = await perfilGuardado(nome);
+  if (!g) { aviso('Não achei esse perfil guardado. Busque de novo.'); return; }
+  E.perfil = g.perfil; E.videos = g.videos.map((v) => ({ ...v })); E.capturados = g.capturados || g.videos.length;
+  E.lotesTam = (g.tam || [pref.qtd]).slice(); E.loteSel = 1; filtro = 'tudo';
+  marcarNovos(); classificar();
+  E.sel = new Set(((E.lotes[0] && E.lotes[0].grupos.top) || []).map((v) => v.codigo));
+  const t = FILA.find((x) => x.nome === nome && x.estado === 'pronto'); if (t) t.visto = true;
+  pintarVideos(g.limitado, g.fimFeed);
+  ir('videos');
+  if (g.somados) setTimeout(() => aviso(`Somei ${g.somados} posts mais antigos que você já tinha lido`), 400);
+  pintarTarefas();
+  preaquecer();
+}
+// Top 20 do lote 1, com as opções marcadas no tecladinho
+function enfileirarDownloadTop(nome, g) {
+  const l = g.lotes[0];
+  if (!l || !l.grupos.top.length) return;
+  const itens = AN.ORDEM_GRUPOS.flatMap((k) => l.grupos[k]).filter((v) => v.grupo === 'top');
+  enfileirarSessao({ perfil: g.reg.perfil, ficha: null, itens, saida: { ...pref.saida }, lote: `${l.n} (posts ${l.ini}–${l.fim})`, medianas: l.medianas, rotulo: `Top ${itens.length} de @${nome}` });
+}
+// uma sessão por vez: se já tem uma rodando, entra na fila de downloads
+function enfileirarSessao(d) {
+  FILA_PROC.push({ id: ++filaSeq, ...d, estado: 'fila' });
+  if (sessaoAtiva()) aviso(`${d.rotulo} entrou na fila de downloads`);
+  pintarTarefas();
+  rodarProc();
+}
+async function rodarProc() {
+  if (procRodando) return;
+  procRodando = true;
+  try {
+    for (;;) {
+      const d = FILA_PROC.find((x) => x.estado === 'fila');
+      if (!d) break;
+      while (sessaoAtiva()) await dormir(1500);
+      d.estado = 'rodando'; pintarTarefas();
+      iniciarSessao(d, false);
+      const id = E.sessao.id;
+      await dormir(800);
+      while (E.sessao && E.sessao.id === id && (!E.sessao.fim || E.rodando || E.sessao.exportando)) await dormir(1500);
+      d.estado = 'pronto'; pintarTarefas();
+    }
+  } finally { procRodando = false; pintarTarefas(); }
+}
+function iniciarSessao(d, mostrar) {
+  const itens = d.itens.map((v) => ({ ...v, paginas: v.paginas ? v.paginas.map((p) => ({ ...p })) : null, estado: 'fila', transcricao: '' }));
+  E.sessao = { id: Date.now(), perfil: d.perfil, ficha: d.ficha || null, itens, inicio: Date.now(), fim: null, doHistorico: false, saida: d.saida, autoBaixar: true, lote: d.lote || '', medianas: d.medianas || null, rotuloFila: d.rotulo };
+  pintarResultado();
+  if (mostrar) ir('resultado');
+  rodar();
+}
+function pararTudo() {
+  FILA.forEach((t) => { if (t.estado === 'fila') t.estado = 'cancelado'; if (t.estado === 'lendo') t.cancelar = true; });
+  FILA_PROC.forEach((d) => { if (d.estado === 'fila') d.estado = 'cancelado'; });
+  if (E.rodando) E.cancelar = true;
+  pararLote = true;
+  aviso('Parei as tarefas');
+  pintarTarefas(); notifGeral(true);
+}
+window.pararTudo = pararTudo;
+window.abrirDoAviso = (alvo) => {
+  if (alvo === 'tarefas') { abrirFolha('f-tarefas'); return; }
+  if (alvo === 'sessao') { if (E.sessao) { pintarResultado(); ir('resultado'); } return; }
+  if (alvo && alvo[0] === '@') abrirPerfilPronto(alvo.slice(1));
+};
+// notificação única no celular: o que está lendo + o que está transcrevendo
+let notifLigada = false, notifUlt = 0;
+function notifGeral(forcar) {
+  if (!A.notificar) return;
+  if (!forcar && Date.now() - notifUlt < 1500) return;
+  notifUlt = Date.now();
+  const t = leituraAtiva();
+  const s = sessaoAtiva() ? E.sessao : null;
+  const espera = FILA.filter((x) => x.estado === 'fila').length + FILA_PROC.filter((x) => x.estado === 'fila').length;
+  try { A.trabalhando && A.trabalhando(!!t); } catch (e) {}
+  if (!t && !s) { if (notifLigada) { try { A.notificar('parar', '', '', 0, 0); } catch (e) {} notifLigada = false; } return; }
+  const feitos = s ? s.itens.filter((x) => ['pronto', 'erro', 'cancelado'].includes(x.estado)).length : 0;
+  const partes = [];
+  if (t) partes.push(`Lendo @${t.nome} · ${t.n} de ${t.qtd}`);
+  if (s) partes.push(`${s.itens.some(ehCarr) ? 'Processando' : 'Transcrevendo'} ${rotuloSessao(s)} · ${feitos} de ${s.itens.length}`);
+  const titulo = partes[0];
+  const texto = [partes[1], espera ? `${espera} na fila` : ''].filter(Boolean).join(' · ') || 'Pode usar o celular normalmente';
+  const atual = t ? t.n : feitos, total = t ? t.qtd : s.itens.length;
+  try { A.notificar(notifLigada ? 'progresso' : 'inicio', titulo, texto, atual, total); notifLigada = true; } catch (e) {}
+}
+function avisarPronto(titulo, texto, alvo) {
+  try { A.notificar && A.notificar('pronto:' + alvo, titulo, texto, 1, 1); } catch (e) {}
+}
+// economia de bateria: alguns celulares fecham o app em segundo plano mesmo com a notificação
+let bateriaAvisada = false;
+function checarBateria() {
+  if (bateriaAvisada || !A.semEconomia) return;
+  bateriaAvisada = true;
+  try { if (A.semEconomia()) return; } catch (e) { return; }
+  setTimeout(() => abrirFolha('f-bateria'), 900);
+}
+// pílula no topo + folha de tarefas
+function pintarTarefas(leve) {
+  const t = leituraAtiva();
+  const s = sessaoAtiva() ? E.sessao : null;
+  const espera = FILA.filter((x) => x.estado === 'fila').length + FILA_PROC.filter((x) => x.estado === 'fila').length;
+  const novos = FILA.filter((x) => x.estado === 'pronto' && !x.visto).length;
+  const pil = $('#pilula');
+  const partes = [];
+  if (t) partes.push(`lendo @${t.nome} ${t.n}/${t.qtd}`);
+  if (s) partes.push(`${s.itens.some(ehCarr) ? 'processando' : 'transcrevendo'} ${s.itens.filter((x) => ['pronto', 'erro', 'cancelado'].includes(x.estado)).length}/${s.itens.length}`);
+  if (espera) partes.push(`${espera} na fila`);
+  if (!partes.length && novos) partes.push(`${novos} pronto${novos > 1 ? 's' : ''} para abrir`);
+  pil.classList.toggle('oculto', !partes.length || telaAtual === 'resultado' && !t);
+  document.documentElement.classList.toggle('com-pilula', !pil.classList.contains('oculto'));
+  pil.classList.toggle('ativo', !!(t || s));
+  $('#pilula-txt').textContent = partes.join(' · ');
+  if (leve && !$('#f-tarefas').classList.contains('on')) return;
+  const linhas = [];
+  FILA.slice().reverse().forEach((x) => {
+    const est = { fila: 'na fila', lendo: `lendo ${x.n} de ${x.qtd}`, pronto: `${x.total} posts lidos`, erro: x.msg || 'erro', cancelado: 'cancelada' }[x.estado];
+    linhas.push(`<div class="tarefa t-${x.estado}"><div><b>@${esc(x.nome)}</b><small>${esc(est)}${x.baixarTop ? ' · baixar o Top 20' : ''}</small></div>
+      ${x.estado === 'pronto' ? `<button type="button" class="mini-bt" data-abrir="${esc(x.nome)}">Abrir</button>` : ''}
+      ${x.estado === 'fila' ? `<button type="button" class="mini-bt" data-subir="${x.id}" aria-label="Subir na fila">↑</button>` : ''}
+      ${x.estado === 'fila' || x.estado === 'lendo' ? `<button type="button" class="mini-bt" data-cancelar="${x.id}">Cancelar</button>` : ''}
+      ${x.estado === 'erro' || x.estado === 'cancelado' ? `<button type="button" class="mini-bt" data-refazer="${esc(x.nome)}">Tentar de novo</button>` : ''}</div>`);
+  });
+  FILA_PROC.slice().reverse().forEach((d) => {
+    const est = { fila: 'esperando a vez', rodando: 'baixando agora', pronto: 'pronto · arquivos em Downloads', cancelado: 'cancelado' }[d.estado];
+    linhas.push(`<div class="tarefa t-${d.estado}"><div><b>${esc(d.rotulo)}</b><small>${est}</small></div>${d.estado === 'rodando' || d.estado === 'pronto' ? '<button type="button" class="mini-bt" data-sessao>Ver</button>' : ''}${d.estado === 'fila' ? `<button type="button" class="mini-bt" data-cancproc="${d.id}">Cancelar</button>` : ''}</div>`);
+  });
+  $('#lista-tarefas').innerHTML = linhas.join('') || '<p class="vazio-tarefas">Nenhuma tarefa. Busque um @ na tela inicial: ele entra aqui e você pode continuar usando o celular.</p>';
+  $('#btn-parar-tudo').classList.toggle('oculto', !(t || s || espera));
+  $$('#lista-tarefas [data-abrir]').forEach((b) => (b.onclick = () => { fecharFolhas(); abrirPerfilPronto(b.dataset.abrir); }));
+  $$('#lista-tarefas [data-cancelar]').forEach((b) => (b.onclick = () => { const x = FILA.find((y) => y.id === +b.dataset.cancelar); if (x) { if (x.estado === 'lendo') x.cancelar = true; else x.estado = 'cancelado'; } A.toque(); pintarTarefas(); }));
+  $$('#lista-tarefas [data-subir]').forEach((b) => (b.onclick = () => { const i = FILA.findIndex((y) => y.id === +b.dataset.subir); const j = FILA.findIndex((y, k) => k < i && y.estado === 'fila'); if (i > 0 && j >= 0) { const [x] = FILA.splice(i, 1); FILA.splice(j, 0, x); } A.toque(); pintarTarefas(); }));
+  $$('#lista-tarefas [data-refazer]').forEach((b) => (b.onclick = () => { A.toque(); enfileirarPerfil(b.dataset.refazer); }));
+  $$('#lista-tarefas [data-cancproc]').forEach((b) => (b.onclick = () => { const d = FILA_PROC.find((y) => y.id === +b.dataset.cancproc); if (d) d.estado = 'cancelado'; pintarTarefas(); }));
+  $$('#lista-tarefas [data-sessao]').forEach((b) => (b.onclick = () => { fecharFolhas(); pintarResultado(); ir('resultado'); }));
+}
+$('#pilula').addEventListener('click', () => { A.toque(); pintarTarefas(); abrirFolha('f-tarefas'); });
+$('#btn-parar-tudo').addEventListener('click', () => { A.toque(); pararTudo(); });
+$('#btn-bateria').addEventListener('click', () => { fecharFolhas(); try { A.pedirSemEconomia && A.pedirSemEconomia(); } catch (e) {} });
 
 function fmtDur(s) { if (!s) return ''; s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 function fmtNum(n) {
@@ -637,17 +800,21 @@ function pintarFicha() {
   ].filter(Boolean).join('');
   const minhas = etiquetasDe(p.nome);
   const todas = [...new Set(Object.values(etiquetas).flat())].filter((t) => !minhas.includes(t)).slice(0, 6);
-  el.innerHTML = `<div class="nums">${it || '<span>Sem números do perfil ainda</span>'}</div>
+  const curto = [f.seguidores != null ? `<b>${fmtNum(f.seguidores)}</b> seguidores` : '', f.medianaViews ? `mediana <b>${fmtNum(f.medianaViews)}</b>` : '', f.foraDaCurva ? `🔥 <b>${f.foraDaCurva}</b>` : ''].filter(Boolean).join(' · ');
+  el.classList.toggle('aberta', !!pref.fichaAberta);
+  el.innerHTML = `<button type="button" class="ficha-resumo" id="ficha-resumo" aria-expanded="${!!pref.fichaAberta}"><span>${curto || 'Perfil'}</span><i>${pref.fichaAberta ? 'menos ▴' : 'detalhes ▾'}</i></button>
+    <div class="ficha-mais"><div class="nums">${it || '<span>Sem números do perfil ainda</span>'}</div>
     ${f.categoria || f.bio ? `<div class="bio">${esc([f.categoria, f.bio].filter(Boolean).join(' · '))}</div>` : ''}
     <div class="etqs">${minhas.map((t) => `<button type="button" class="etq" data-tira="${esc(t)}">${esc(t)}<i>×</i></button>`).join('')}
       ${todas.map((t) => `<button type="button" class="etq sug" data-poe="${esc(t)}">+ ${esc(t)}</button>`).join('')}
       <button type="button" class="etq add" id="btn-etq">+ etiqueta</button></div>
-    <button type="button" class="acomp-btn ${acomp[p.nome.toLowerCase()] ? 'on' : ''}" id="btn-acomp">${acomp[p.nome.toLowerCase()] ? '★ Acompanhando toda semana' : '☆ Acompanhar este perfil'}</button><button type="button" class="ver-ig" id="btn-ver-perfil">Ver no Instagram ↗</button><button type="button" class="ver-ig semelhantes" id="btn-semelhantes">🔎 Buscar semelhantes lá fora</button>`;
+    <button type="button" class="acomp-btn ${acomp[p.nome.toLowerCase()] ? 'on' : ''}" id="btn-acomp">${acomp[p.nome.toLowerCase()] ? '★ Acompanhando toda semana' : '☆ Acompanhar este perfil'}</button><button type="button" class="ver-ig" id="btn-ver-perfil">Ver no Instagram ↗</button><button type="button" class="ver-ig semelhantes" id="btn-semelhantes">🔎 Buscar semelhantes lá fora</button></div>`;
   el.classList.remove('oculto');
   const salvar = (lista) => { etiquetas[p.nome.toLowerCase()] = lista; gravar('etiquetas', etiquetas); f.etiquetas = lista; A.toque(); pintarFicha(); };
   $$('[data-tira]', el).forEach((b) => (b.onclick = () => salvar(minhas.filter((t) => t !== b.dataset.tira))));
   $$('[data-poe]', el).forEach((b) => (b.onclick = () => salvar([...minhas, b.dataset.poe])));
   $('#btn-acomp', el).onclick = alternarAcomp;
+  $('#ficha-resumo', el).onclick = () => { pref.fichaAberta = !pref.fichaAberta; salvarPref(); A.toque(); pintarFicha(); };
   $('#btn-ver-perfil', el).onclick = () => { A.toque(); verNoInstagram(p.nome); };
   $('#btn-semelhantes', el).onclick = () => { A.toque(); buscarSemelhantes(); };
   $('#btn-etq', el).onclick = () => {
@@ -717,7 +884,16 @@ function pintarVideos(limitado, fim) {
     ? `<span class="dur carr">${IC_CARR}${v.nPaginas ? v.nPaginas + ' pág.' : 'Carrossel'}</span>`
     : `<span class="dur">${fmtDur(v.duracao)}</span>${v.views ? `<span class="vis"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>${fmtNum(v.views)}</span>` : ''}`}
     </button>`).join('');
+  $$('#grade .vid').forEach((el) => {
+    let tm = null, x0 = 0, y0 = 0;
+    const limpa = () => { clearTimeout(tm); tm = null; };
+    el.addEventListener('pointerdown', (e) => { x0 = e.clientX; y0 = e.clientY; limpa(); tm = setTimeout(() => { el.dataset.lp = '1'; A.toque(); abrirPrevia(el.dataset.c); }, 480); });
+    el.addEventListener('pointermove', (e) => { if (tm && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) limpa(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => el.addEventListener(ev, limpa));
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); limpa(); if (!el.dataset.lp) { el.dataset.lp = '1'; abrirPrevia(el.dataset.c); } });
+  });
   $$('#grade .vid').forEach((el) => el.addEventListener('click', () => {
+    if (el.dataset.lp) { delete el.dataset.lp; return; }
     const c = el.dataset.c;
     E.sel.has(c) ? E.sel.delete(c) : E.sel.add(c);
     el.classList.toggle('sel', E.sel.has(c));
@@ -725,6 +901,62 @@ function pintarVideos(limitado, fim) {
   }));
   $$('#grade .marcar-grupo').forEach((b) => b.addEventListener('click', () => { alternarGrupo(b.dataset.g); }));
   pintarSel();
+}
+function abrirPrevia(codigo) {
+  const v = E.videos.find((x) => x.codigo === codigo);
+  if (!v) return;
+  const g = v.grupo && AN.GRUPOS[v.grupo] ? AN.GRUPOS[v.grupo].rotulo : '';
+  const m = memoria[v.codigo] || {};
+  const head = v.capaTexto || m.capaTexto || '';
+  const nums = [v.views != null ? `<span><b>${fmtNum(v.views) || 0}</b> views</span>` : '', v.curtidas != null ? `<span><b>${fmtNum(v.curtidas) || 0}</b> curtidas</span>` : '', v.comentarios != null ? `<span><b>${fmtNum(v.comentarios) || 0}</b> coment.</span>` : '', v.compartilhamentos != null ? `<span><b>${fmtNum(v.compartilhamentos) || 0}</b> compart.</span>` : ''].filter(Boolean).join('');
+  const marcado = E.sel.has(v.codigo);
+  $('#previa').innerHTML = `<div class="pv-topo">${v.thumb ? `<img src="${cdn(v.thumb)}" alt="" onerror="this.remove()">` : ''}<div>
+      <b>${esc(g)}${v.rank ? ` · posição ${v.rank}` : ''}</b>
+      <small>${v.desemp ? `${fmtX(v.desemp.x)} a mediana (${v.desemp.base})` : 'sem desempenho calculado'}</small>
+      <small>${ehCarr(v) ? 'Carrossel' : 'Vídeo'}${v.duracao ? ' · ' + fmtDur(v.duracao) : ''}${v.data ? ' · ' + new Date(v.data * 1000).toLocaleDateString('pt-BR') : ''}${jaFeito(v.codigo) ? ' · ✓ já transcrito' : ''}</small>
+    </div></div>
+    ${nums ? `<div class="nums pv-nums">${nums}</div>` : ''}
+    ${head ? `<div class="rotulo">Texto da capa</div><p class="pv-texto">${esc(head)}</p>` : ''}
+    <div class="rotulo">Legenda</div><p class="pv-texto">${esc(v.descricao || '(sem legenda)')}</p>
+    <div class="pv-bts"><button type="button" class="secundario" id="pv-ig">Abrir no Instagram ↗</button><button type="button" class="primario" id="pv-marcar"><span>${marcado ? 'Desmarcar' : 'Marcar'}</span></button></div>`;
+  $('#pv-ig').onclick = () => { fecharFolhas(); A.abrirLink ? A.abrirLink(linkPost(v)) : window.open(linkPost(v)); };
+  $('#pv-marcar').onclick = () => { marcado ? E.sel.delete(v.codigo) : E.sel.add(v.codigo); const el = $(`#grade .vid[data-c="${CSS.escape(v.codigo)}"]`); if (el) el.classList.toggle('sel', E.sel.has(v.codigo)); fecharFolhas(); A.toque(); pintarSel(); };
+  abrirFolha('f-previa');
+}
+// ---------- capas do lote inteiro (só as miniaturas, sem transcrever) ----------
+let capasLoteRodando = false;
+async function capasDoLote() {
+  const l = loteAtual();
+  if (!l || capasLoteRodando) return;
+  capasLoteRodando = true; A.toque();
+  const lista = AN.ORDEM_GRUPOS.flatMap((g) => l.grupos[g]).map((v, i) => ({ ...v, num: i + 1 }));
+  const capas = new Array(lista.length);
+  let feitas = 0, prox = 0;
+  const chip = () => { const b = $('#btn-capas-lote'); if (b) b.textContent = `🖼 Capas ${feitas}/${lista.length}…`; };
+  try {
+    const trab = async () => {
+      while (prox < lista.length) {
+        const i = prox++; const v = lista[i];
+        let blob = null;
+        for (const u of [v.capa, v.thumb]) { if (!u || blob) continue; try { blob = await baixarImagem(u); } catch (e) {} }
+        capas[i] = { v, blob }; feitas++; chip();
+      }
+    };
+    await Promise.all([trab(), trab(), trab(), trab()]);
+    const mos = await mosaicosDeCapas(capas, E.perfil.nome);
+    const comp = await mosaicoComparativo(capas, E.perfil.nome);
+    if (comp) mos.push(comp);
+    const indice = [`# Capas do lote ${l.n} · @${E.perfil.nome}`, `Posts ${l.ini}–${l.fim} do feed, em ordem de ranking. O #N está embaixo de cada capa nos mosaicos.`, `Miniaturas do Instagram (sem transcrever). Faltaram ${capas.filter((c) => !c.blob).length}.`, '', '| # | Grupo | Desempenho | Tipo | Data | Arquivo | Link |', '|---|---|---|---|---|---|---|'];
+    mos.forEach((m) => m.posts.forEach((v) => indice.push(`| ${v.num} | ${AN.GRUPOS[v.grupo] ? AN.GRUPOS[v.grupo].curto : ''} | ${v.desemp ? String(v.desemp.x).replace('.', ',') + '×' : ''} | ${ehCarr(v) ? 'carrossel' : 'vídeo'} | ${v.data ? new Date(v.data * 1000).toLocaleDateString('pt-BR') : ''} | ${m.nome} | ${linkPost(v)} |`)));
+    const arqs = [{ nome: 'indice.md', blob: new Blob([indice.join('\n')], { type: 'text/markdown' }) }, ...mos.map((m) => ({ nome: m.nome, blob: m.blob }))];
+    const base = `${E.perfil.nome}-lote${l.n}-capas-${new Date().toISOString().slice(0, 10)}`;
+    if (A.salvarEm) for (const a of arqs) A.salvarEm(base, a.nome, a.blob.type || 'image/jpeg', await blobB64(a.blob));
+    const zip = await montarZip(arqs);
+    if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
+    else { const el = document.createElement('a'); el.href = URL.createObjectURL(zip); el.download = base + '.zip'; el.click(); }
+    aviso(`${mos.length} mosaico${mos.length > 1 ? 's' : ''} salvos em Downloads › Transcritor › ${base}`);
+  } catch (e) { aviso('Não consegui montar as capas: ' + ((e && e.message) || 'erro')); }
+  finally { capasLoteRodando = false; pintarLotes(); }
 }
 // ---------- lotes: "Mais 100", "Mais 200" ----------
 let carregandoLote = 0;
@@ -735,7 +967,8 @@ function pintarLotes(fim) {
   const mais = !temCaptura() ? '' : carregandoLote
     ? `<button type="button" class="chip mais girando-chip" data-parar>Lendo mais ${carregandoLote}… <span id="lote-prog"></span> · parar</button>`
     : `<button type="button" class="chip mais" data-mais="100">+ Mais 100</button><button type="button" class="chip mais" data-mais="200">+ Mais 200</button>`;
-  el.innerHTML = chips + mais + (fim && !carregandoLote ? '<span class="lote-fim">O Instagram não mostrou mais posts</span>' : '');
+  el.innerHTML = chips + mais + `<button type="button" class="chip capas" id="btn-capas-lote">${capasLoteRodando ? '🖼 Montando…' : '🖼 Capas do lote'}</button>` + (fim && !carregandoLote ? '<span class="lote-fim">O Instagram não mostrou mais posts</span>' : '');
+  $('#btn-capas-lote', el).onclick = capasDoLote;
   $$('[data-lote]', el).forEach((b) => (b.onclick = () => { E.loteSel = +b.dataset.lote; A.toque(); pintarVideos(false); }));
   $$('[data-mais]', el).forEach((b) => (b.onclick = () => carregarLote(+b.dataset.mais)));
   const pb = $('[data-parar]', el); if (pb) pb.onclick = () => { pararLote = true; };
@@ -1538,28 +1771,64 @@ async function mosaicosDeCapas(capas, perfil) {
   }
   return saida;
 }
-async function relatorioIA(s, itens) {
+// 7 melhores em cima, 7 mais fracos embaixo, para comparar o visual lado a lado
+async function mosaicoComparativo(capas, perfil) {
+  const boas = capas.filter((c) => c.v.grupo === 'top' || c.v.grupo === 'fora').slice(0, 7);
+  const fracas = capas.filter((c) => c.v.grupo === 'abaixo').slice(-7).reverse();
+  if (!boas.length || !fracas.length) return null;
+  const C = CAPA, sec = 30;
+  const W = C.cols * C.tw + (C.cols + 1) * C.gap;
+  const H = C.topo + 2 * (sec + C.th + C.rot + C.gap) + C.gap;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#101014'; g.fillRect(0, 0, W, H); g.textBaseline = 'middle';
+  g.fillStyle = '#fff'; g.font = '700 18px system-ui, sans-serif';
+  g.fillText(`@${perfil} · comparação: em cima os melhores, embaixo os mais fracos · #N = número no brutos.md`, C.gap + 4, C.topo / 2 + 2);
+  const linha = async (lista, y0, titulo, cor) => {
+    g.fillStyle = cor; g.font = '800 19px system-ui, sans-serif'; g.fillText(titulo, C.gap + 4, y0 + sec / 2);
+    for (let k = 0; k < lista.length; k++) {
+      const { v, blob } = lista[k];
+      const x = C.gap + k * (C.tw + C.gap), y = y0 + sec;
+      g.fillStyle = '#000'; g.fillRect(x, y, C.tw, C.th);
+      if (blob) { try { const bm = await createImageBitmap(blob); const e2 = Math.min(C.tw / bm.width, C.th / bm.height); g.drawImage(bm, x + (C.tw - bm.width * e2) / 2, y + (C.th - bm.height * e2) / 2, bm.width * e2, bm.height * e2); bm.close && bm.close(); } catch (e) {} }
+      g.fillStyle = cor; g.font = '800 18px system-ui, sans-serif';
+      g.fillText(`#${v.num}  ${v.desemp ? String(v.desemp.x).replace('.', ',') + '×' : ''}`, x + 4, y + C.th + C.rot / 2 + 1);
+    }
+  };
+  await linha(boas, C.topo, 'MELHORES (Top 20 e fora da curva)', '#FFB066');
+  await linha(fracas, C.topo + sec + C.th + C.rot + C.gap, 'MAIS FRACOS (abaixo da curva)', '#A9CBFF');
+  const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.86));
+  return { nome: 'comparacao-melhores-x-fracos.jpg', blob, posts: [] };
+}
+async function relatorioIA(s, itens, mosaicos) {
   if (!temIA()) return { md: null, erro: 'Sem chave do Gemini ou do Groq em Ajustes: o relatório da IA não foi gerado.' };
   try {
-    const j = await iaChat('Você analisa padrões de conteúdo no Instagram. Nunca inventa dados, cita os posts pelo número e responde só com JSON válido.', AN.pedidoRelatorio(itens), 12000);
+    const imgs = [];
+    if (pref.gemini && mosaicos && mosaicos.length) for (const m of mosaicos.slice(0, 6)) imgs.push(await blobB64(m.blob));
+    const j = await iaChat('Você analisa padrões de conteúdo no Instagram. Nunca inventa dados, cita os posts pelo número e responde só com JSON válido.', AN.pedidoRelatorio(itens, { imagens: imgs.length }), 12000, imgs);
     return { md: AN.mdRelatorio(j, itens, { perfil: s.perfil, modelo: iaChat.ultimo, geradoEm: Date.now() }) };
   } catch (e) {
     return { md: null, erro: 'A IA não respondeu: ' + ((e && e.message) || 'erro') };
   }
 }
-async function exportarPacote() {
-  const s = E.sessao;
+// modo: tudo (zip com tudo), brutos, relatorio, capas, csv
+async function exportarPacote(modo, sessao) {
+  if (typeof modo !== 'string') modo = 'tudo';
+  const s = sessao || E.sessao;
+  if (!s || s.exportando) return;
+  s.exportando = true;
   const btn = $('#btn-pacote');
-  if (!s || btn.disabled) return;
-  btn.disabled = true; A.toque();
-  const rotulo = $('#btn-pacote span');
+  const meu = () => E.sessao === s;
+  if (meu()) btn.disabled = true;
+  const passo = (t) => { if (meu()) $('#btn-pacote span').textContent = t; };
   const o = s.saida || { headline: true, legenda: true, transcricao: true, metricas: true, prints: true, insights: false };
   try {
     const base = nomeArquivo(s).replace(/\.md$/, '');
     const itens = s.itens.filter((v) => v.estado === 'pronto');
     itens.forEach((v, k) => { v.num = k + 1; });
     const arquivos = [];
-    rotulo.textContent = 'Juntando as imagens…';
+    const querCapas = modo === 'capas' || modo === 'relatorio' || (modo === 'tudo' && o.headline) || modo === 'brutos';
+    passo('Juntando as imagens…');
     // imagens só em mosaicos, pensados para a IA ler (nada de arquivo solto por capa)
     const capas = [];
     for (const v of itens) {
@@ -1569,7 +1838,8 @@ async function exportarPacote() {
       const arqs = (r && r.arquivos) || [];
       const capa = arqs.find((x) => /^capa\./.test(x.nome)) || arqs.find((x) => /^pag-0*1\./.test(x.nome));
       v.capaColetada = !!capa;
-      if (o.headline) capas.push({ v, blob: capa ? capa.blob : null });
+      if (querCapas) capas.push({ v, blob: capa ? capa.blob : null });
+      if (modo !== 'tudo') continue;
       const ordNum = (n) => parseInt((n.match(/\d+/) || ['0'])[0], 10);
       if (o.prints && !ehCarr(v)) {
         const pr = arqs.filter((x) => /^print-/.test(x.nome)).sort((x, y) => ordNum(x.nome) - ordNum(y.nome));
@@ -1583,45 +1853,70 @@ async function exportarPacote() {
         mos.forEach((m, k) => { const nome = `paginas/${pad2(v.num)}-${v.codigo}${mos.length > 1 ? '-' + 'abcdefghij'[k] : ''}.jpg`; arquivos.push({ nome, blob: m.blob }); v.imagens.push(`Páginas: ${nome}`); });
       }
     }
+    let mosCapas = [];
     if (capas.length) {
-      rotulo.textContent = 'Montando os mosaicos das capas…';
-      const mc = await mosaicosDeCapas(capas, s.perfil.nome);
-      mc.forEach((m) => {
-        arquivos.unshift({ nome: 'capas/' + m.nome, blob: m.blob });
-        m.posts.forEach((v, k) => v.imagens.unshift(`Capa: capas/${m.nome}, quadro ${k + 1} (rótulo #${v.num})`));
-      });
+      passo('Montando os mosaicos das capas…');
+      mosCapas = await mosaicosDeCapas(capas, s.perfil.nome);
+      mosCapas.forEach((m) => m.posts.forEach((v, k) => v.imagens.unshift(`Capa: capas/${m.nome}, quadro ${k + 1} (rótulo #${v.num})`)));
+      const comp = await mosaicoComparativo(capas, s.perfil.nome);
+      if (comp) mosCapas.push(comp);
     }
-    rotulo.textContent = 'Montando o arquivo bruto…';
-    const ctx = { perfil: s.perfil, itens, opcoes: o, medianas: o.metricas ? s.medianas : null, lote: s.lote, geradoEm: Date.now() };
-    const brutos = AN.mdBrutos(ctx);
-    const textos = [{ nome: 'brutos.md', blob: new Blob([brutos], { type: 'text/markdown' }) }];
-    if (o.metricas) textos.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(itens, o)], { type: 'text/csv' }) });
-    if (pref.enxuto === 's') textos.push({ nome: 'enxuto.md', blob: new Blob([gerarMdIA(s, itens.map((v, i) => ({ v, i })), {}, 1, 1)], { type: 'text/markdown' }) });
+    const imgsCapas = mosCapas.map((m) => ({ nome: 'capas/' + m.nome, blob: m.blob }));
     let nota = '';
-    if (o.insights) {
-      rotulo.textContent = 'A IA está analisando…';
-      const r = await relatorioIA(s, itens);
-      if (r.md) textos.push({ nome: 'relatorio-ia.md', blob: new Blob([r.md], { type: 'text/markdown' }) });
-      else nota = r.erro;
-    }
-    rotulo.textContent = 'Salvando…';
-    const todos = [...textos, ...arquivos];
-    if (A.salvarEm) {
-      for (const a of todos) {
+    const relatorio = async () => {
+      if (s.relatorioMd) return s.relatorioMd;
+      passo(pref.gemini ? 'A IA está lendo os textos e as capas…' : 'A IA está analisando…');
+      const r = await relatorioIA(s, itens, mosCapas);
+      if (r.md) s.relatorioMd = r.md; else nota = r.erro;
+      return r.md;
+    };
+    const brutosMd = () => AN.mdBrutos({ perfil: s.perfil, itens, opcoes: o, medianas: o.metricas ? s.medianas : null, lote: s.lote, geradoEm: Date.now() });
+    const salvar = async (lista) => {
+      if (!A.salvarEm) return;
+      for (const a of lista) {
         const k = a.nome.lastIndexOf('/');
         A.salvarEm(k < 0 ? base : `${base}/${a.nome.slice(0, k)}`, k < 0 ? a.nome : a.nome.slice(k + 1), a.blob.type || 'application/octet-stream', await blobB64(a.blob));
       }
+    };
+    const entregar = async (nome, mime, blob) => {
+      if (A.binInicio) await enviarBinario(nome, mime, blob, true);
+      else { const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = nome; el.click(); }
+    };
+    if (modo === 'brutos' || modo === 'csv' || modo === 'relatorio') {
+      let nome, mime, txt;
+      if (modo === 'brutos') { nome = 'brutos.md'; mime = 'text/markdown'; txt = brutosMd(); }
+      else if (modo === 'csv') { nome = 'dados.csv'; mime = 'text/csv'; txt = AN.csvPosts(itens, o); }
+      else { nome = 'relatorio-ia.md'; mime = 'text/markdown'; txt = await relatorio(); }
+      if (!txt) { aviso(nota || 'Não consegui gerar o arquivo'); return; }
+      const blob = new Blob([txt], { type: mime });
+      await salvar([{ nome, blob }]);
+      await entregar(`${base}-${nome}`, mime, blob);
+      aviso(`Salvo em Downloads › Transcritor › ${base} › ${nome}`);
+      return;
     }
-    const zip = await montarZip(todos);
-    if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
-    else { const el = document.createElement('a'); el.href = URL.createObjectURL(zip); el.download = base + '.zip'; el.click(); }
+    if (modo === 'capas') {
+      if (!imgsCapas.length) { aviso('Nenhuma capa guardada para esses posts'); return; }
+      await salvar(imgsCapas);
+      await entregar(`${base}-capas.zip`, 'application/zip', await montarZip(imgsCapas));
+      aviso(`Salvo: ${imgsCapas.length} mosaico${imgsCapas.length > 1 ? 's' : ''} de capas`);
+      return;
+    }
+    passo('Montando o arquivo bruto…');
+    const textos = [{ nome: 'brutos.md', blob: new Blob([brutosMd()], { type: 'text/markdown' }) }];
+    if (o.metricas) textos.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(itens, o)], { type: 'text/csv' }) });
+    if (pref.enxuto === 's') textos.push({ nome: 'enxuto.md', blob: new Blob([gerarMdIA(s, itens.map((v, i) => ({ v, i })), {}, 1, 1)], { type: 'text/markdown' }) });
+    if (o.insights) { const md = await relatorio(); if (md) textos.push({ nome: 'relatorio-ia.md', blob: new Blob([md], { type: 'text/markdown' }) }); }
+    passo('Salvando…');
+    const todos = [...textos, ...imgsCapas, ...arquivos];
+    await salvar(todos);
+    await entregar(base + '.zip', 'application/zip', await montarZip(todos));
     s.resumoPacote = `${itens.length} posts · ${textos.map((t) => t.nome).join(', ')}`;
     aviso(nota ? `Salvo, mas ${nota}` : `Salvo em Downloads › Transcritor › ${base} (${textos.map((t) => t.nome).join(', ')})`);
   } catch (e) {
     aviso('Não consegui montar os arquivos: ' + ((e && e.message) || 'erro'));
   } finally {
-    btn.disabled = false;
-    rotulo.textContent = 'Baixar arquivos';
+    s.exportando = false;
+    if (meu()) { btn.disabled = false; $('#btn-pacote span').textContent = 'Baixar arquivos'; }
   }
 }
 const MOTOR = 'https://claude.ai/code/artifact/d7acb9a6-714c-48f6-957f-1f8fdb246853';
@@ -1632,7 +1927,14 @@ function levarAoMotor() {
   aviso('Copiado ✓ No Motor, cole no bloco "Transcrições do Instagram"');
   setTimeout(() => A.abrirLink(MOTOR), 900);
 }
-$('#btn-pacote').addEventListener('click', exportarPacote);
+$('#btn-pacote').addEventListener('click', () => { if (!E.sessao) return; A.toque(); pintarFolhaBaixar(); abrirFolha('f-baixar'); });
+function pintarFolhaBaixar() {
+  const o = (E.sessao && E.sessao.saida) || {};
+  $('#bx-relatorio').classList.toggle('oculto', !temIA());
+  $('#bx-relatorio small').textContent = E.sessao && E.sessao.relatorioMd ? 'já gerado: baixa na hora' : 'a IA lê os textos' + (pref.gemini ? ' e as capas' : '') + ' · arquivo separado';
+  $('#bx-csv').classList.toggle('oculto', !o.metricas && o.metricas !== undefined);
+}
+$$('#f-baixar [data-bx]').forEach((b) => b.addEventListener('click', () => { fecharFolhas(); A.toque(); exportarPacote(b.dataset.bx); }));
 $('#btn-motor').addEventListener('click', levarAoMotor);
 
 // ---------- descobrir referências gringas ----------
@@ -1752,10 +2054,11 @@ async function escolherGemini() {
   modelosGemini = (bons.length ? bons : ['gemini-flash-latest']).slice(0, 3);
   return modelosGemini;
 }
-async function geminiChat(sistema, pedido, maxTok) {
+async function geminiChat(sistema, pedido, maxTok, imagens) {
   let ultimo = '';
   for (const m of await escolherGemini()) {
-    const corpo = { systemInstruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: pedido }] }], generationConfig: { temperature: 0.3, maxOutputTokens: maxTok || 6000, responseMimeType: 'application/json' } };
+    const partes = [{ text: pedido }, ...(imagens || []).map((d) => ({ inline_data: { mime_type: 'image/jpeg', data: d } }))];
+    const corpo = { systemInstruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: partes }], generationConfig: { temperature: 0.3, maxOutputTokens: maxTok || 6000, responseMimeType: 'application/json' } };
     const r = await pedirHttp('POST', GEM + 'models/' + m + ':generateContent?key=' + encodeURIComponent(pref.gemini), JSON.stringify(corpo));
     if (r.status === 401 || r.status === 403) throw new ErroChave();
     if (r.status === 200) {
@@ -1773,9 +2076,9 @@ async function geminiChat(sistema, pedido, maxTok) {
   throw new Error(ultimo || 'sem resposta');
 }
 const temIA = () => !!((pref.gemini && A.http) || (pref.chave && A.groqChat));
-async function iaChat(sistema, pedido, maxTok) {
+async function iaChat(sistema, pedido, maxTok, imagens) {
   if (pref.gemini && A.http) {
-    try { const j = await geminiChat(sistema, pedido, maxTok ? Math.max(maxTok, 6000) : 0); iaChat.ultimo = 'Gemini'; return j; }
+    try { const j = await geminiChat(sistema, pedido, maxTok ? Math.max(maxTok, 6000) : 0, imagens); iaChat.ultimo = 'Gemini' + (imagens && imagens.length ? ' (com as capas)' : ''); return j; }
     catch (e) { if (!(pref.chave && A.groqChat)) throw e; }
   }
   const j = await groqChat([{ role: 'system', content: sistema }, { role: 'user', content: pedido }], maxTok ? Math.min(maxTok, 8000) : 0);
@@ -2490,10 +2793,9 @@ function iniciarDownload() {
   const itens = base.filter((v) => E.sel.has(v.codigo)).map((v) => ({ ...v, paginas: v.paginas ? v.paginas.map((p) => ({ ...p })) : null, estado: 'fila', transcricao: '' }));
   if (!itens.length) return;
   const l = loteAtual();
-  E.sessao = { id: Date.now(), perfil: E.perfil, ficha: E.ficha || null, itens, inicio: Date.now(), fim: null, doHistorico: false, saida: { ...pref.saida }, autoBaixar: true, lote: l ? `${l.n} (posts ${l.ini}–${l.fim})` : '', medianas: l ? l.medianas : null };
-  pintarResultado();
-  ir('resultado');
-  rodar();
+  const d = { perfil: E.perfil, ficha: E.ficha || null, itens, saida: { ...pref.saida }, lote: l ? `${l.n} (posts ${l.ini}–${l.fim})` : '', medianas: l ? l.medianas : null, rotulo: `${itens.length} posts de @${E.perfil.nome}` };
+  if (sessaoAtiva() || FILA_PROC.some((x) => x.estado === 'fila')) { enfileirarSessao(d); return; }
+  iniciarSessao(d, true);
 }
 
 const rotuloSessao = (s) => (s.perfil.arquivo ? 'arquivos do celular' : '@' + s.perfil.nome);
@@ -2689,7 +2991,7 @@ async function rodar() {
   const totalN = s.itens.length;
   const feitosN = () => s.itens.filter((x) => ['pronto', 'erro', 'cancelado'].includes(x.estado)).length;
   const rotulo = s.itens.some(ehCarr) ? 'Processando' : 'Transcrevendo';
-  try { A.notificar && A.notificar('inicio', `${rotulo} ${rotuloSessao(s)}`, `${feitosN()} de ${totalN} prontos`, feitosN(), totalN); } catch (e) {}
+  notifGeral(true); pintarTarefas();
   guardarSessao();
   let iProx = proxPendente(0);
   let proximo = carregar(iProx);
@@ -2739,7 +3041,7 @@ async function rodar() {
       }
     }
     pintarItem(i); pintarPainel(); guardarSessao();
-    try { A.notificar && A.notificar('progresso', `${rotulo} ${rotuloSessao(s)}`, `${feitosN()} de ${totalN} prontos`, feitosN(), totalN); } catch (e) {}
+    notifGeral(); pintarTarefas(true);
     if (i === 0 && v.estado === 'pronto') $('#r-0').classList.add('aberto');
   }
   if (E.sessao === s) {
@@ -2749,13 +3051,12 @@ async function rodar() {
     guardarHistorico(s);
     guardarSessao();
     const ok = s.itens.filter((x) => x.estado === 'pronto').length;
-    if (s.autoBaixar && ok) { s.autoBaixar = false; guardarSessao(); setTimeout(() => exportarPacote(), 300); }
-    try { A.notificar && A.notificar('fim', `${ok} ${s.itens.some(ehCarr) ? 'posts prontos' : 'transcrições prontas'} ✓`, `${rotuloSessao(s)} · toque para ver`, totalN, totalN); } catch (e) {}
-  } else {
-    try { A.notificar && A.notificar('parar', '', '', 0, 0); } catch (e) {}
+    if (s.autoBaixar && ok) { s.autoBaixar = false; s.exportando = true; guardarSessao(); setTimeout(() => { s.exportando = false; exportarPacote('tudo', s); }, 300); }
+    avisarPronto(`${ok} ${s.itens.some(ehCarr) ? 'posts prontos' : 'transcrições prontas'} ✓`, `${s.rotuloFila || rotuloSessao(s)} · arquivos salvos em Downloads › Transcritor · toque para ver`, 'sessao');
   }
   A.manterTelaLigada(false);
   E.rodando = false;
+  notifGeral(true); pintarTarefas();
 }
 
 // ---------- sessão atual (volta para ela se o Android fechar o app) ----------
