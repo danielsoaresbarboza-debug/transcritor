@@ -312,7 +312,203 @@
     return l.join('\n');
   }
 
-  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo };
+
+  // ---------- 6. lotes: classificação dentro de cada grupamento de posts ----------
+  // grupos: top (20 melhores), fora (≥2× fora do top), normal, abaixo (≤0,5×),
+  // recente (menos de N dias: ainda crescendo, fora do ranking), sem (sem métrica)
+  const GRUPOS = {
+    top: { rotulo: '🏆 Top 20', curto: 'Top' },
+    fora: { rotulo: '🔥 Fora da curva', curto: 'Fora da curva' },
+    normal: { rotulo: 'Normais', curto: 'Normal' },
+    abaixo: { rotulo: '📉 Abaixo da curva', curto: 'Abaixo da curva' },
+    recente: { rotulo: '⏳ Ainda crescendo', curto: 'Recente' },
+    sem: { rotulo: 'Sem números', curto: 'Sem números' },
+  };
+  const ORDEM_GRUPOS = ['top', 'fora', 'normal', 'abaixo', 'recente', 'sem'];
+  function agruparLote(lista, opc) {
+    const o = Object.assign({ agora: Date.now() / 1000, dias: 7, top: 20, fora: 2, abaixo: 0.5 }, opc || {});
+    const limite = o.agora - o.dias * 86400;
+    const recentes = lista.filter((v) => v.data && v.data > limite);
+    const antigos = lista.filter((v) => !(v.data && v.data > limite));
+    // os recentes recebem o desempenho em relação ao lote todo, só para referência;
+    // a mediana que vale para o ranking é a dos posts com 7 dias ou mais
+    if (recentes.length) calcularDesempenho(lista);
+    const med = calcularDesempenho(antigos.length ? antigos : lista);
+    const comX = antigos.filter((v) => v.desemp).sort((a, b) => b.desemp.x - a.desemp.x || (b.data || 0) - (a.data || 0));
+    const g = { top: [], fora: [], normal: [], abaixo: [], recente: [], sem: [] };
+    comX.forEach((v, k) => {
+      v.rank = k + 1;
+      const x = v.desemp.x;
+      v.grupo = k < o.top ? 'top' : x >= o.fora ? 'fora' : x <= o.abaixo ? 'abaixo' : 'normal';
+      g[v.grupo].push(v);
+    });
+    antigos.filter((v) => !v.desemp).forEach((v) => { v.rank = null; v.grupo = 'sem'; g.sem.push(v); });
+    recentes.sort((a, b) => b.data - a.data).forEach((v) => { v.rank = null; v.grupo = 'recente'; g.recente.push(v); });
+    g.sem.sort((a, b) => (b.data || 0) - (a.data || 0));
+    return { grupos: g, medianas: med, total: lista.length, rankeados: comX.length };
+  }
+  // posições 1..N do feed (mais recente primeiro) divididas pelos tamanhos dos lotes
+  function dividirLotes(lista, tamanhos) {
+    const ord = lista.slice().sort((a, b) => (b.data || 0) - (a.data || 0));
+    const lotes = [];
+    let i = 0;
+    (tamanhos || []).forEach((t, k) => {
+      if (i >= ord.length) return;
+      const fatia = ord.slice(i, i + t);
+      fatia.forEach((v) => { v.lote = k + 1; });
+      lotes.push({ n: k + 1, ini: i + 1, fim: i + fatia.length, itens: fatia });
+      i += fatia.length;
+    });
+    if (i < ord.length) {
+      const resto = ord.slice(i);
+      const n = lotes.length + 1;
+      resto.forEach((v) => { v.lote = n; });
+      lotes.push({ n, ini: i + 1, fim: ord.length, itens: resto });
+    }
+    return lotes;
+  }
+
+  // ---------- 7. arquivo bruto: nada é cortado, resumido, traduzido ou reescrito ----------
+  const n0 = (x) => (x == null ? '' : Number(x).toLocaleString('pt-BR'));
+  const tempo = (t) => { const x = Math.max(0, Math.floor(t || 0)); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+  const dataBR = (ts) => (ts ? new Date(ts * 1000).toLocaleDateString('pt-BR') : '');
+  // bloco que preserva o texto exatamente (quebras de linha, espaços, emojis)
+  function cru(t) {
+    const txt = String(t == null ? '' : t);
+    let cerca = '~~~~';
+    while (txt.includes(cerca)) cerca += '~';
+    return `${cerca}text\n${txt}\n${cerca}`;
+  }
+  const linkDe = (v) => (v.codigo ? `https://www.instagram.com/${v.tipo === 'carrossel' ? 'p' : 'reel'}/${v.codigo}/` : '');
+  function falaBruta(v) {
+    if (v.trechos && v.trechos.length && v.trechos[0].ini != null) return v.trechos.map((x) => `[${tempo(x.ini)}] ${x.texto}`).join('\n');
+    return v.transcricao || '';
+  }
+  function mdBrutos(c) {
+    const o = Object.assign({ headline: true, legenda: true, transcricao: true, metricas: true }, c.opcoes || {});
+    const p = c.perfil || {};
+    const itens = c.itens || [];
+    const l = [
+      `# Dados brutos · @${p.nome || ''}`,
+      `Gerado em ${new Date(c.geradoEm || Date.now()).toLocaleString('pt-BR')} · ${itens.length} post${itens.length === 1 ? '' : 's'}${c.lote ? ` · lote ${c.lote}` : ''}`, '',
+      '> Arquivo bruto: headlines, legendas e transcrições estão exatamente como foram coletadas, no idioma original. Nada foi resumido, traduzido, cortado ou reescrito. Interpretações da IA, quando pedidas, ficam em outro arquivo (relatorio-ia.md).', '',
+    ];
+    if (o.metricas && c.medianas) {
+      const m = c.medianas;
+      l.push('## Base do desempenho', `Fórmula: ${FORMULA}`, '');
+      const ms = [m.medViews ? `views dos vídeos: ${n0(Math.round(m.medViews))}` : '', m.medCurtV ? `curtidas dos vídeos: ${n0(Math.round(m.medCurtV))}` : '', m.medCurtC ? `curtidas dos carrosséis: ${n0(Math.round(m.medCurtC))}` : ''].filter(Boolean);
+      if (ms.length) l.push('Medianas: ' + ms.join(' · '), '');
+      l.push('Grupos: 🏆 Top 20 = 20 maiores desempenhos · 🔥 Fora da curva = 2× ou mais fora do Top 20 · Normais · 📉 Abaixo da curva = 0,5× ou menos · ⏳ Ainda crescendo = menos de 7 dias (fora do ranking).', '');
+    }
+    l.push('---', '');
+    itens.forEach((v, i) => {
+      const num = v.num || i + 1;
+      const ehC = v.tipo === 'carrossel';
+      const gr = v.grupo && GRUPOS[v.grupo] ? GRUPOS[v.grupo].rotulo : '';
+      l.push(`## #${num}${gr ? ` · ${gr}` : ''}${v.rank ? ` · posição ${v.rank}` : ''}${v.desemp ? ` · ${String(v.desemp.x).replace('.', ',')}×` : ''}`);
+      l.push(`Link: ${linkDe(v)}  `);
+      l.push(`Tipo: ${ehC ? `carrossel${v.nPaginas ? ` · ${v.nPaginas} páginas` : ''}` : 'vídeo'}${v.data ? ` · publicado em ${dataBR(v.data)}` : ''}${!ehC && v.duracao ? ` · duração ${tempo(v.duracao)}` : ''}  `);
+      if (o.metricas) {
+        const met = [v.views != null ? `views ${n0(v.views)}` : ehC ? '' : 'views (não informado)', v.curtidas != null ? `curtidas ${n0(v.curtidas)}` : 'curtidas (não informado)', v.comentarios != null ? `comentários ${n0(v.comentarios)}` : '', v.compartilhamentos != null ? `compartilhamentos ${n0(v.compartilhamentos)}` : ''].filter(Boolean);
+        l.push(`Métricas: ${met.join(' · ')}  `);
+        if (v.desemp) l.push(`Desempenho: ${String(v.desemp.x).replace('.', ',')}× = ${n0(v.desemp.valor)} ${v.desemp.base} ÷ mediana ${n0(v.desemp.mediana)} (${v.desemp.grupo}, n=${v.desemp.n})  `);
+        if (v.audio) l.push(`Áudio: ${v.audio}  `);
+        if (v.coautores) l.push(`Coautores: ${v.coautores}  `);
+      }
+      l.push('');
+      if (o.headline) {
+        if (ehC) {
+          l.push('### Texto das páginas (OCR, completo)');
+          const pags = v.paginas || [];
+          if (!pags.length) l.push('(páginas não coletadas)');
+          pags.forEach((pg, k) => { l.push(`#### Página ${k + 1}`, pg.texto ? cru(pg.texto) : '(sem texto lido nesta página)'); });
+          l.push('');
+        } else {
+          l.push('### Texto da capa (OCR, completo)', v.capaTexto ? cru(v.capaTexto) : (v.capaColetada === false ? '(capa não coletada)' : '(nenhum texto lido na capa)'), '');
+        }
+      }
+      if (o.legenda) l.push('### Legenda (integral)', v.descricao ? cru(v.descricao) : '(post sem legenda)', '');
+      if (o.transcricao && !ehC) {
+        const f = falaBruta(v);
+        l.push('### Transcrição (integral)', f ? cru(f) : (v.pulouFala ? '(transcrição não pedida neste download)' : '(nenhuma fala detectada)'), '');
+      }
+      if (v.imagens && v.imagens.length) l.push('### Imagens', v.imagens.map((a) => `- ${a}`).join('\n'), '');
+      l.push('---', '');
+    });
+    return l.join('\n');
+  }
+  const celCsv = (x) => { const t = x == null ? '' : String(x); return /[",\n\r;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const COL_POSTS = ['num', 'codigo', 'link', 'tipo', 'grupo', 'posicao', 'lote', 'data', 'duracao_s', 'views', 'curtidas', 'comentarios', 'compartilhamentos', 'desempenho_x', 'desempenho_base', 'mediana', 'texto_capa', 'legenda', 'transcricao'];
+  function csvPosts(itens, opc) {
+    const o = Object.assign({ headline: true, legenda: true, transcricao: true }, opc || {});
+    const linhas = itens.map((v, i) => [
+      v.num || i + 1, v.codigo, linkDe(v), v.tipo, v.grupo || '', v.rank || '', v.lote || '', v.data ? new Date(v.data * 1000).toISOString().slice(0, 10) : '', v.duracao ? Math.round(v.duracao) : '',
+      v.views ?? '', v.curtidas ?? '', v.comentarios ?? '', v.compartilhamentos ?? '', v.desemp ? v.desemp.x : '', v.desemp ? v.desemp.base : '', v.desemp ? v.desemp.mediana : '',
+      o.headline ? (v.tipo === 'carrossel' ? (v.paginas || []).map((p, k) => `[p.${k + 1}] ${p.texto || ''}`).join('\n') : v.capaTexto || '') : '',
+      o.legenda ? v.descricao || '' : '', o.transcricao && v.tipo !== 'carrossel' ? falaBruta(v) : '',
+    ].map(celCsv).join(','));
+    return '\uFEFF' + COL_POSTS.join(',') + '\n' + linhas.join('\n') + '\n';
+  }
+
+  // ---------- 8. relatório da IA (camada separada; cita os posts pelo número) ----------
+  function pedidoRelatorio(itens) {
+    const corta = (t, n) => { const u = umaLinha(t); return u.length > n ? u.slice(0, n) + '…' : u; };
+    const linhas = itens.map((v, i) => {
+      const num = v.num || i + 1;
+      const head = v.tipo === 'carrossel' ? ((v.paginas || [])[0] || {}).texto : v.capaTexto;
+      const fala = v.trechos && v.trechos.length && v.trechos[0].ini != null ? v.trechos.filter((x) => (x.ini || 0) < 6).map((x) => x.texto).join(' ') : String(v.transcricao || '').split(/\s+/).slice(0, 25).join(' ');
+      return `#${num} | ${v.grupo || '-'} | ${v.desemp ? v.desemp.x + 'x' : '-'} | ${v.tipo}${v.duracao ? ' ' + Math.round(v.duracao) + 's' : ''} | capa: ${corta(head, 220) || '(sem texto)'} | fala inicial: ${corta(fala, 220) || '-'} | legenda: ${corta(v.descricao, 200) || '-'}`;
+    });
+    return `Posts de um perfil do Instagram (número | grupo de desempenho | vezes a mediana | formato | texto da capa | início da fala | começo da legenda). Os textos estão no idioma original.
+Grupos: top = 20 melhores; fora = 2x ou mais; normal; abaixo = 0,5x ou menos; recente = menos de 7 dias (ainda crescendo, não compare); sem = sem números.
+
+${linhas.join('\n')}
+
+Tarefa (responda em português do Brasil, só JSON):
+1. "traducoes": para cada post cujo texto da capa NÃO está em português, a tradução literal para o português. Não traduza os que já estão em português.
+2. "modelos": agrupe as headlines em modelos (fórmulas), como "Lista numerada de X", "O erro que…", "Pare de…". Cada post deve entrar em exatamente um modelo; use "Outros" se não couber. Não deixe nenhum post de fora.
+3. "top_vs_fracos": diferenças concretas entre os posts top/fora e os abaixo (tamanho e tipo da headline, gancho da fala, formato, duração). Cite os números dos posts.
+4. "conclusoes": até 6 conclusões práticas, citando os números dos posts que as sustentam. Não invente dados que não estão acima.
+Formato: {"traducoes":[{"n":1,"pt":"..."}],"modelos":[{"nome":"...","descricao":"até 20 palavras","posts":[1,2]}],"top_vs_fracos":["..."],"conclusoes":["..."]}`;
+  }
+  function mdRelatorio(j, itens, c) {
+    const ctx = c || {};
+    const porNum = new Map(itens.map((v, i) => [v.num || i + 1, v]));
+    const rot = (n) => { const v = porNum.get(n); return v ? `#${n}${v.grupo && GRUPOS[v.grupo] ? ' ' + GRUPOS[v.grupo].rotulo.split(' ')[0] : ''}` : `#${n}`; };
+    const l = [`# Relatório da IA · @${(ctx.perfil || {}).nome || ''}`,
+      `Gerado em ${new Date(ctx.geradoEm || Date.now()).toLocaleString('pt-BR')}${ctx.modelo ? ` · ${ctx.modelo}` : ''} · ${itens.length} posts`, '',
+      '> Interpretação gerada por IA. Não é dado original: os textos completos estão em brutos.md, citados aqui pelo número do post (#N).', ''];
+    const tr = (j && Array.isArray(j.traducoes) ? j.traducoes : []).filter((t) => porNum.has(Number(t.n)) && t.pt);
+    if (tr.length) {
+      l.push('## Tradução das headlines', '', '| # | Original | Tradução |', '|---|---|---|');
+      tr.forEach((t) => { const v = porNum.get(Number(t.n)); const orig = v.tipo === 'carrossel' ? ((v.paginas || [])[0] || {}).texto : v.capaTexto; l.push(`| ${rot(Number(t.n))} | ${umaLinha(orig).replace(/\|/g, '/')} | ${umaLinha(t.pt).replace(/\|/g, '/')} |`); });
+      l.push('');
+    }
+    const modelos = j && Array.isArray(j.modelos) ? j.modelos : [];
+    const usados = new Set();
+    if (modelos.length) {
+      l.push('## Modelos de headline', '');
+      modelos.forEach((m) => {
+        const ps = (m.posts || []).map(Number).filter((n) => porNum.has(n));
+        ps.forEach((n) => usados.add(n));
+        const cont = {};
+        ps.forEach((n) => { const g = porNum.get(n).grupo || 'sem'; cont[g] = (cont[g] || 0) + 1; });
+        const resumo = ORDEM_GRUPOS.filter((g) => cont[g]).map((g) => `${GRUPOS[g].curto}: ${cont[g]}`).join(' · ');
+        l.push(`### ${umaLinha(m.nome) || 'Modelo'} (${ps.length})`);
+        if (m.descricao) l.push(umaLinha(m.descricao) + '  ');
+        if (resumo) l.push(resumo + '  ');
+        l.push('Posts: ' + (ps.map(rot).join(', ') || '—'), '');
+      });
+    }
+    const faltam = [...porNum.keys()].filter((n) => !usados.has(n));
+    if (faltam.length) l.push('### Sem modelo definido pela IA (' + faltam.length + ')', 'Posts: ' + faltam.map(rot).join(', '), '');
+    const lista = (t, xs) => { if (Array.isArray(xs) && xs.length) { l.push(`## ${t}`, ...xs.map((x) => `- ${umaLinha(x)}`), ''); } };
+    lista('Top × fracos', j && j.top_vs_fracos);
+    lista('Conclusões', j && j.conclusoes);
+    return l.join('\n');
+  }
+
+  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo, GRUPOS, ORDEM_GRUPOS, agruparLote, dividirLotes, mdBrutos, csvPosts, pedidoRelatorio, mdRelatorio, cru };
   if (typeof module !== 'undefined' && module.exports) module.exports = AN;
   raiz.AN = AN;
 })(typeof window !== 'undefined' ? window : globalThis);

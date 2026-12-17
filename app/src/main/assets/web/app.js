@@ -15,7 +15,9 @@ const cdn = (u) => (u ? '/cdn?u=' + encodeURIComponent(u) : '');
 // ---------- preferências ----------
 function ler(k, padrao) { try { const v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch (e) { return padrao; } }
 function gravar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-const pref = Object.assign({ texto: 'n', largura: 'a', gemini: '', qtd: 9, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
+const pref = Object.assign({ texto: 'n', largura: 'a', enxuto: 'n', visao: 'ranking', tecAberto: false, gemini: '', qtd: 200, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
+if (!pref.qtd || pref.qtd < 50) pref.qtd = 200;
+pref.saida = Object.assign({ headline: true, legenda: true, transcricao: true, prints: false, insights: false, metricas: true }, pref.saida || {});
 const turboLigado = () => !!(pref.turbo && pref.chave && A.groq);
 
 const nomeArq = (v) => (v && v.arquivo ? (typeof v.arquivo === 'string' ? v.arquivo : v.arquivo.nome) : '');
@@ -32,7 +34,7 @@ function lembrar(v, perfil) {
     curtidas: v.curtidas ?? undefined, comentarios: v.comentarios ?? undefined, compartilhamentos: v.compartilhamentos ?? undefined,
     audio: v.audio || undefined, coautores: v.coautores || undefined, desemp: v.desemp || undefined,
     prints: v.prints && v.prints.length ? v.prints : undefined, cortesN: v.cortes ? v.cortes.length : undefined, cortesMin: v.cortesMin ?? undefined,
-    falaInicio: falaInicial(v) || undefined,
+    falaInicio: falaInicial(v) || undefined, pulouFala: v.pulouFala || undefined,
   };
   const chaves = Object.keys(memoria);
   if (chaves.length > 400) chaves.sort((a, b) => memoria[a].em - memoria[b].em).slice(0, chaves.length - 400).forEach((k) => delete memoria[k]);
@@ -457,9 +459,9 @@ function deItem(it) {
   };
 }
 
-async function buscarPerfil(nome, qtd) {
+async function buscarPerfil(nome, qtd, aoProgresso) {
   if (temCaptura()) {
-    return capturarPerfil(nome, qtd + 3, false);
+    return capturarPerfil(nome, qtd, false, { tempo: 40000 + qtd * 1300, paciencia: 12, aoProgresso });
   }
   return buscarPerfilApi(nome, qtd);
 }
@@ -509,13 +511,25 @@ async function buscar(nome) {
   btn.insertAdjacentHTML('beforeend', '<i class="girando"></i>');
   $('#form-busca').classList.add('carregando');
   A.toque();
-  aviso('Abrindo o perfil… leva uns segundos');
+  aviso(`Abrindo o perfil… vou ler até ${pref.qtd} posts`);
+  let ultimoAviso = 0;
+  const progresso = (n) => { if (Date.now() - ultimoAviso > 2500) { ultimoAviso = Date.now(); aviso(`Lendo o perfil… ${n} de ${pref.qtd} posts`); } };
   try {
-    const r = await buscarPerfil(nome, pref.qtd);
-    E.perfil = r.perfil; E.videos = r.videos;
+    const r = await buscarPerfil(nome, pref.qtd, progresso);
+    E.perfil = r.perfil; E.capturados = r.videos.length;
+    const guardado = await perfilGuardado(nome);
+    const vistos = new Set(r.videos.map((v) => v.codigo));
+    const antigos = guardado ? guardado.videos.filter((v) => !vistos.has(v.codigo) && (!r.videos.length || (v.data || 0) < Math.min(...r.videos.map((x) => x.data || Infinity)))) : [];
+    E.videos = [...r.videos, ...antigos];
+    E.lotesTam = [Math.max(pref.qtd, Math.min(r.videos.length, pref.qtd))];
+    if (guardado && guardado.tam && antigos.length) E.lotesTam = guardado.tam.slice();
+    E.loteSel = 1;
     marcarNovos();
-    E.sel = new Set(r.videos.filter((v) => !jaFeito(v.codigo)).slice(0, pref.qtd).map((v) => v.codigo));
+    classificar();
+    E.sel = new Set(((E.lotes[0] && E.lotes[0].grupos.top) || []).map((v) => v.codigo));
     filtro = 'tudo';
+    if (antigos.length) setTimeout(() => aviso(`Somei ${antigos.length} posts mais antigos que você já tinha lido`), 400);
+    guardarPerfil();
     pintarVideos(r.limitado, r.fim);
     ir('videos');
     preaquecer();
@@ -552,12 +566,29 @@ function avatar(p) {
 
 const ehCarr = (v) => v && v.tipo === 'carrossel';
 let filtro = 'tudo';
-const visiveis = () => {
-  if (filtro === 'top') return E.videos.filter((v) => v.desemp).sort((a, b) => b.desemp.x - a.desemp.x).slice(0, 20);
-  if (filtro === 'novos') return E.videos.filter((v) => v.novo);
-  if (filtro === 'curva') return E.videos.filter((v) => v.desemp && v.desemp.x >= 2).sort((a, b) => b.desemp.x - a.desemp.x);
-  return E.videos.filter((v) => filtro === 'tudo' || (filtro === 'carrossel') === ehCarr(v));
-};
+const passaFiltro = (v) => (filtro === 'novos' ? v.novo : filtro === 'tudo' || (filtro === 'carrossel') === ehCarr(v));
+const loteAtual = () => (E.lotes || []).find((l) => l.n === E.loteSel) || (E.lotes || [])[0] || null;
+// ranking: grupos em ordem (melhores primeiro); linha do tempo: do mais novo ao mais antigo
+function visiveis() {
+  const l = loteAtual();
+  if (!l) return E.videos.filter(passaFiltro);
+  if (pref.visao === 'tempo') return l.itens.filter(passaFiltro).sort((a, b) => (b.data || 0) - (a.data || 0));
+  return AN.ORDEM_GRUPOS.flatMap((g) => l.grupos[g].filter(passaFiltro));
+}
+// divide o feed em lotes e classifica cada lote separadamente
+function classificar() {
+  if (!E.lotesTam || !E.lotesTam.length) E.lotesTam = [pref.qtd];
+  E.lotes = AN.dividirLotes(E.videos, E.lotesTam).map((l) => Object.assign(l, AN.agruparLote(l.itens)));
+}
+async function perfilGuardado(nome) {
+  try { const r = await IDB.pegar('perfil:' + nome.toLowerCase()); return r && Array.isArray(r.videos) ? r : null; } catch (e) { return null; }
+}
+function guardarPerfil() {
+  if (!E.perfil || !E.videos.length || E.perfil.arquivo) return;
+  const leve = E.videos.map((v) => { const c = paraItemLeve(v); return c; });
+  IDB.guardar({ codigo: 'perfil:' + E.perfil.nome.toLowerCase(), em: Date.now(), perfil: E.perfil, videos: leve, tam: E.lotesTam }).catch(() => {});
+}
+const paraItemLeve = (v) => ({ codigo: v.codigo, tipo: v.tipo, thumb: v.thumb, capa: v.capa, video: v.video, descricao: v.descricao, data: v.data, duracao: v.duracao, views: v.views, nPaginas: v.nPaginas, paginas: v.paginas ? v.paginas.map((p) => ({ img: p.img, video: p.video })) : null, curtidas: v.curtidas, comentarios: v.comentarios, compartilhamentos: v.compartilhamentos, audio: v.audio, coautores: v.coautores, local: v.local, fixado: v.fixado });
 
 // ---------- análise: desempenho, ficha do perfil e etiquetas ----------
 const mediana = (xs) => {
@@ -611,13 +642,14 @@ function pintarFicha() {
     <div class="etqs">${minhas.map((t) => `<button type="button" class="etq" data-tira="${esc(t)}">${esc(t)}<i>×</i></button>`).join('')}
       ${todas.map((t) => `<button type="button" class="etq sug" data-poe="${esc(t)}">+ ${esc(t)}</button>`).join('')}
       <button type="button" class="etq add" id="btn-etq">+ etiqueta</button></div>
-    <button type="button" class="acomp-btn ${acomp[p.nome.toLowerCase()] ? 'on' : ''}" id="btn-acomp">${acomp[p.nome.toLowerCase()] ? '★ Acompanhando toda semana' : '☆ Acompanhar este perfil'}</button><button type="button" class="ver-ig" id="btn-ver-perfil">Ver no Instagram ↗</button>`;
+    <button type="button" class="acomp-btn ${acomp[p.nome.toLowerCase()] ? 'on' : ''}" id="btn-acomp">${acomp[p.nome.toLowerCase()] ? '★ Acompanhando toda semana' : '☆ Acompanhar este perfil'}</button><button type="button" class="ver-ig" id="btn-ver-perfil">Ver no Instagram ↗</button><button type="button" class="ver-ig semelhantes" id="btn-semelhantes">🔎 Buscar semelhantes lá fora</button>`;
   el.classList.remove('oculto');
   const salvar = (lista) => { etiquetas[p.nome.toLowerCase()] = lista; gravar('etiquetas', etiquetas); f.etiquetas = lista; A.toque(); pintarFicha(); };
   $$('[data-tira]', el).forEach((b) => (b.onclick = () => salvar(minhas.filter((t) => t !== b.dataset.tira))));
   $$('[data-poe]', el).forEach((b) => (b.onclick = () => salvar([...minhas, b.dataset.poe])));
   $('#btn-acomp', el).onclick = alternarAcomp;
   $('#btn-ver-perfil', el).onclick = () => { A.toque(); verNoInstagram(p.nome); };
+  $('#btn-semelhantes', el).onclick = () => { A.toque(); buscarSemelhantes(); };
   $('#btn-etq', el).onclick = () => {
     const b = $('#btn-etq', el);
     b.outerHTML = '<input class="etq-in" id="in-etq" placeholder="ex.: comunicação" enterkeyhint="done">';
@@ -642,22 +674,45 @@ function pintarVideos(limitado, fim) {
   $('#aviso-videos').innerHTML = aviso;
   const bm = $('#btn-mais'); if (bm) bm.onclick = () => { depoisDoLogin = () => buscar(p.nome); A.entrar(); };
   E.ficha = fichaPerfil(p, E.videos);
+  classificar();
   pintarFicha();
-  const temNovos = E.videos.some((v) => v.novo), temTop = E.videos.filter((v) => v.desemp).length >= 12;
-  $('#filtros').classList.toggle('oculto', (!nc || !nv) && !E.ficha.foraDaCurva && !temNovos && !temTop);
-  $('#filtros [data-f="curva"]').classList.toggle('oculto', !E.ficha.foraDaCurva);
-  $('#filtros [data-f="top"]').classList.toggle('oculto', !temTop);
+  const temNovos = E.videos.some((v) => v.novo);
+  $('#filtros').classList.toggle('oculto', !E.videos.length || ((!nc || !nv) && !temNovos));
   $('#filtros [data-f="novos"]').classList.toggle('oculto', !temNovos);
   if (aviso === '' && E.novidade) { $('#aviso-videos').innerHTML = `<div class="aviso-cartao novidade">${E.novidade}</div>`; }
   $$('#filtros button').forEach((b) => b.classList.toggle('sel', b.dataset.f === filtro));
+  $$('#seg-visao button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.visao));
+  $('#seg-visao').classList.toggle('oculto', !E.videos.length);
+  pintarLotes(fim);
   const lista = visiveis();
-  $('#grade').innerHTML = lista.map((v, i) => `
+  const l = loteAtual();
+  const cab = (v, i) => {
+    if (!l) return '';
+    if (pref.visao === 'tempo') {
+      const mes = v.data ? new Date(v.data * 1000).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase()) : 'sem data';
+      const ant = i > 0 && lista[i - 1].data ? new Date(lista[i - 1].data * 1000).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase()) : (i > 0 ? 'sem data' : null);
+      return mes !== ant ? `<div class="grupo-cab mes"><b>${esc(mes)}</b></div>` : '';
+    }
+    if (i > 0 && lista[i - 1].grupo === v.grupo) return '';
+    const n = lista.filter((x) => x.grupo === v.grupo).length;
+    const dica = { top: 'os 20 maiores desempenhos do lote', fora: '2× a mediana ou mais', normal: 'do mais forte ao mais fraco', abaixo: '0,5× a mediana ou menos', recente: 'menos de 7 dias: ainda crescendo, fora do ranking', sem: 'o Instagram não mostrou views nem curtidas' }[v.grupo] || '';
+    return `<div class="grupo-cab g-${v.grupo}"><div><b>${AN.GRUPOS[v.grupo].rotulo}</b><small>${n} post${n === 1 ? '' : 's'} · ${dica}</small></div><button type="button" class="marcar-grupo" data-g="${v.grupo}">marcar ${n}</button></div>`;
+  };
+  const selo = (v) => {
+    if (v.grupo === 'top') return `<span class="curva alta">🏆 #${v.rank} · ${fmtX(v.desemp.x)}</span>`;
+    if (v.grupo === 'fora') return `<span class="curva alta">🔥 ${fmtX(v.desemp.x)}</span>`;
+    if (v.grupo === 'abaixo') return `<span class="curva baixa">📉 ${fmtX(v.desemp.x)}</span>`;
+    if (v.grupo === 'recente') return `<span class="curva recente">⏳ ${v.desemp ? fmtX(v.desemp.x) : 'recente'}</span>`;
+    if (v.desemp) return `<span class="curva">${fmtX(v.desemp.x)}</span>`;
+    return '';
+  };
+  $('#grade').innerHTML = lista.map((v, i) => `${cab(v, i)}
     <button type="button" class="vid ${E.sel.has(v.codigo) ? 'sel' : ''}" data-c="${esc(v.codigo)}" style="animation-delay:${Math.min(i, 18) * 30}ms">
       ${jaFeito(v.codigo) ? `<span class="feito">✓ já ${ehCarr(v) ? 'lido' : 'transcrito'}</span>` : ''}
-      ${v.thumb ? `<img loading="lazy" src="${cdn(v.thumb)}" alt="">` : ''}
+      ${v.thumb ? `<img loading="lazy" src="${cdn(v.thumb)}" alt="" onerror="this.remove()">` : ''}
       <span class="marca-sel"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
       ${v.novo ? '<span class="novo">novo</span>' : ''}
-      ${v.desemp && v.desemp.x >= 1.5 ? `<span class="curva ${v.desemp.x >= 2 ? 'alta' : ''}">${v.desemp.x >= 2 ? '🔥 ' : ''}${fmtX(v.desemp.x)}</span>` : ''}
+      ${selo(v)}
       ${ehCarr(v)
     ? `<span class="dur carr">${IC_CARR}${v.nPaginas ? v.nPaginas + ' pág.' : 'Carrossel'}</span>`
     : `<span class="dur">${fmtDur(v.duracao)}</span>${v.views ? `<span class="vis"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>${fmtNum(v.views)}</span>` : ''}`}
@@ -668,35 +723,98 @@ function pintarVideos(limitado, fim) {
     el.classList.toggle('sel', E.sel.has(c));
     A.toque(); pintarSel();
   }));
-  const mais = $('#btn-carregar');
-  mais.classList.toggle('oculto', !E.videos.length || !temCaptura());
-  if (!investigando) $('#btn-investigar').classList.toggle('oculto', !E.videos.length || !temCaptura());
-  mais.disabled = false;
-  mais.innerHTML = fim
-    ? '<span>O Instagram não mostrou mais posts. Tentar de novo</span>'
-    : '<span>Carregar mais posts</span>';
+  $$('#grade .marcar-grupo').forEach((b) => b.addEventListener('click', () => { alternarGrupo(b.dataset.g); }));
   pintarSel();
 }
-function pintarSel() {
-  const lista = visiveis();
-  const n = lista.filter((v) => E.sel.has(v.codigo)).length;
-  const carr = lista.filter((v) => E.sel.has(v.codigo) && ehCarr(v)).length;
-  $('#txt-sel').innerHTML = `<b>${n}</b> de ${lista.length} selecionados`;
-  $('#btn-todos').textContent = n ? 'Desmarcar todos' : 'Marcar todos';
-  const b = $('#btn-transcrever');
-  b.disabled = !n;
-  const rot = !n ? 'Escolha os posts' : !carr ? `Transcrever ${n} vídeo${n > 1 ? 's' : ''}` : carr === n ? `Ler ${n} carrosse${n > 1 ? 'is' : 'l'}` : `Baixar ${n} posts`;
-  b.innerHTML = `<span>${rot}</span><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/></svg>`;
+// ---------- lotes: "Mais 100", "Mais 200" ----------
+let carregandoLote = 0;
+function pintarLotes(fim) {
+  const el = $('#lotes');
+  if (!E.lotes || !E.lotes.length) { el.innerHTML = ''; return; }
+  const chips = E.lotes.map((l) => `<button type="button" class="chip ${l.n === E.loteSel ? 'sel' : ''}" data-lote="${l.n}">Lote ${l.n} · ${l.ini}–${l.fim}</button>`).join('');
+  const mais = !temCaptura() ? '' : carregandoLote
+    ? `<button type="button" class="chip mais girando-chip" data-parar>Lendo mais ${carregandoLote}… <span id="lote-prog"></span> · parar</button>`
+    : `<button type="button" class="chip mais" data-mais="100">+ Mais 100</button><button type="button" class="chip mais" data-mais="200">+ Mais 200</button>`;
+  el.innerHTML = chips + mais + (fim && !carregandoLote ? '<span class="lote-fim">O Instagram não mostrou mais posts</span>' : '');
+  $$('[data-lote]', el).forEach((b) => (b.onclick = () => { E.loteSel = +b.dataset.lote; A.toque(); pintarVideos(false); }));
+  $$('[data-mais]', el).forEach((b) => (b.onclick = () => carregarLote(+b.dataset.mais)));
+  const pb = $('[data-parar]', el); if (pb) pb.onclick = () => { pararLote = true; };
 }
-$('#btn-todos').addEventListener('click', () => {
-  const lista = visiveis();
-  if (lista.some((v) => E.sel.has(v.codigo))) lista.forEach((v) => E.sel.delete(v.codigo)); else lista.forEach((v) => E.sel.add(v.codigo));
+let pararLote = false;
+async function carregarLote(qtd) {
+  if (carregandoLote || !E.perfil) return;
+  carregandoLote = qtd; pararLote = false; A.toque(); A.manterTelaLigada(true);
+  pintarLotes();
+  const antes = E.videos.length;
+  try {
+    const r = await capturarPerfil(E.perfil.nome, (E.capturados || 0) + qtd, true, { tempo: 40000 + qtd * 1300, paciencia: 12, parar: () => pararLote, aoProgresso: (n) => { const s = $('#lote-prog'); if (s) s.textContent = `(${Math.max(0, n - (E.capturados || 0))})`; } });
+    E.capturados = r.videos.length;
+    const conhecidos = new Map(E.videos.map((v) => [v.codigo, v]));
+    for (const v of r.videos) { if (conhecidos.has(v.codigo)) Object.assign(conhecidos.get(v.codigo), v); else { E.videos.push(v); conhecidos.set(v.codigo, v); } }
+    const novos = E.videos.length - antes;
+    if (novos) { const usados = E.lotesTam.reduce((a, b) => a + b, 0); if (antes > usados) E.lotesTam.push(antes - usados); E.lotesTam.push(novos); }
+    carregandoLote = 0;
+    classificar();
+    if (novos) E.loteSel = E.lotes[E.lotes.length - 1].n;
+    atualizarAcomp(); guardarPerfil();
+    pintarVideos(false, r.fim && !novos);
+    aviso(novos ? `+${novos} posts · lote ${E.loteSel} classificado` : 'Nenhum post novo apareceu. Espere um pouco e tente de novo.');
+  } catch (e) {
+    carregandoLote = 0;
+    pintarVideos(false, true);
+    if (e instanceof ErroLimite) aviso('O Instagram pediu uma pausa. Tente daqui a pouco.');
+    else if (e instanceof ErroLogin) { depoisDoLogin = null; abrirFolha('f-login'); }
+    else aviso('Não consegui carregar mais agora.');
+  } finally { A.manterTelaLigada(false); }
+}
+function alternarGrupo(g) {
+  const l = loteAtual(); if (!l) return;
+  const alvo = (g === 'lote' ? l.itens : l.grupos[g] || []).filter(passaFiltro);
+  if (!alvo.length) { aviso('Nenhum post nesse grupo'); return; }
+  const todos = alvo.every((v) => E.sel.has(v.codigo));
+  alvo.forEach((v) => (todos ? E.sel.delete(v.codigo) : E.sel.add(v.codigo)));
   $$('#grade .vid').forEach((el) => el.classList.toggle('sel', E.sel.has(el.dataset.c)));
-  pintarSel(); A.toque();
-});
+  A.toque(); pintarSel();
+}
+const ROT_OP = { headline: 'headline', legenda: 'legenda', transcricao: 'transcrição', prints: 'prints', insights: 'insights', metricas: 'métricas' };
+function pintarSel() {
+  const marcados = E.videos.filter((v) => E.sel.has(v.codigo));
+  const n = marcados.length;
+  const vids = marcados.filter((v) => !ehCarr(v)).length;
+  const o = pref.saida;
+  $('#txt-sel').innerHTML = `${n} post${n === 1 ? '' : 's'} marcado${n === 1 ? '' : 's'}`;
+  const ops = Object.keys(ROT_OP).filter((k) => o[k]);
+  const pesado = (o.transcricao || o.prints) && vids;
+  const tempoTxt = pesado ? `~${Math.max(1, Math.round(vids * (turboLigado() ? 0.3 : 1.2)))} min` : 'rápido';
+  $('#tec-dica').textContent = !ops.length ? 'escolha o que baixar ▴' : pref.tecAberto ? tempoTxt + ' ▾' : `${ops.map((k) => ROT_OP[k]).join(' · ')} ▴`;
+  $('#teclado').classList.toggle('fechado', !pref.tecAberto);
+  $('#tec-cab').setAttribute('aria-expanded', String(!!pref.tecAberto));
+  $$('#tec-ops [data-op]').forEach((b) => { b.classList.toggle('on', !!o[b.dataset.op]); b.setAttribute('aria-pressed', String(!!o[b.dataset.op])); });
+  const l = loteAtual();
+  $$('#tec-rap [data-rap]').forEach((b) => {
+    const g = b.dataset.rap;
+    const alvo = !l || g === 'limpar' ? [] : (g === 'lote' ? l.itens : l.grupos[g] || []);
+    b.classList.toggle('oculto', g !== 'limpar' && g !== 'lote' && !alvo.length);
+    b.classList.toggle('sel', alvo.length > 0 && alvo.every((v) => E.sel.has(v.codigo)));
+  });
+  const b = $('#btn-transcrever');
+  b.disabled = !n || !ops.length;
+  b.innerHTML = `<span>${!n ? 'Marque os posts' : !ops.length ? 'Escolha o que baixar' : `Baixar ${n} marcado${n === 1 ? '' : 's'}`}</span><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>`;
+  $('#btn-tudo').disabled = !n;
+  ajustarRespiro();
+}
+function ajustarRespiro() { const t = $('#teclado'), r = $('#respiro-videos'); if (t && r) r.style.height = (t.offsetHeight + 24) + 'px'; }
+$('#tec-cab').addEventListener('click', () => { pref.tecAberto = !pref.tecAberto; salvarPref(); A.toque(); pintarSel(); });
+$$('#tec-ops [data-op]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.op; pref.saida[k] = !pref.saida[k]; salvarPref(); A.toque(); pintarSel(); }));
+$$('#tec-rap [data-rap]').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.rap === 'limpar') { E.sel.clear(); $$('#grade .vid').forEach((el) => el.classList.remove('sel')); A.toque(); pintarSel(); return; }
+  alternarGrupo(b.dataset.rap);
+}));
+$('#btn-tudo').addEventListener('click', () => { Object.keys(ROT_OP).forEach((k) => { pref.saida[k] = true; }); salvarPref(); pintarSel(); iniciarDownload(); });
 $$('#filtros button').forEach((b) => b.addEventListener('click', () => {
   filtro = b.dataset.f; A.toque(); pintarVideos(false);
 }));
+$$('#seg-visao button').forEach((b) => b.addEventListener('click', () => { pref.visao = b.dataset.v; salvarPref(); A.toque(); pintarVideos(false); }));
 $('#btn-carregar').addEventListener('click', async () => {
   const b = $('#btn-carregar');
   if (b.disabled || !E.perfil) return;
@@ -1103,7 +1221,8 @@ async function quadrosDoVideo(blob, modo, duracao) {
   }
 }
 
-async function midiaDoVideo(v, blob) {
+async function midiaDoVideo(v, blob, nPrints) {
+  if (nPrints == null) nPrints = pref.prints;
   const arquivos = [];
   let capa = null;
   try { capa = await baixarImagem(v.capa || v.thumb); }
@@ -1114,9 +1233,9 @@ async function midiaDoVideo(v, blob) {
     arquivos.push({ nome: 'capa.' + extDe(capa), blob: capa });
     if (!v.capaTexto) v.capaTexto = await lerTexto(capa);
   }
-  if (blob && pref.prints) {
+  if (blob && nPrints) {
     try {
-      const q = await quadrosDoVideo(blob, pref.prints, v.duracao);
+      const q = await quadrosDoVideo(blob, nPrints, v.duracao);
       v.prints = q.prints.map((p, k) => ({ nome: `print-${k + 1}.jpg`, t: p.t }));
       q.prints.forEach((p, k) => arquivos.push({ nome: `print-${k + 1}.jpg`, blob: p.blob }));
       if (q.cortes && q.d) { v.cortes = q.cortes; v.cortesMin = Math.round((q.cortes.length / (q.d / 60)) * 10) / 10; }
@@ -1374,41 +1493,79 @@ function dividirPartes(s, mapa, imagens) {
   if (atual.length) partes.push(atual);
   return partes;
 }
+async function relatorioIA(s, itens) {
+  if (!temIA()) return { md: null, erro: 'Sem chave do Gemini ou do Groq em Ajustes: o relatório da IA não foi gerado.' };
+  try {
+    const j = await iaChat('Você analisa padrões de conteúdo no Instagram. Nunca inventa dados, cita os posts pelo número e responde só com JSON válido.', AN.pedidoRelatorio(itens), 12000);
+    return { md: AN.mdRelatorio(j, itens, { perfil: s.perfil, modelo: iaChat.ultimo, geradoEm: Date.now() }) };
+  } catch (e) {
+    return { md: null, erro: 'A IA não respondeu: ' + ((e && e.message) || 'erro') };
+  }
+}
 async function exportarPacote() {
   const s = E.sessao;
   const btn = $('#btn-pacote');
   if (!s || btn.disabled) return;
   btn.disabled = true; A.toque();
   const rotulo = $('#btn-pacote span');
+  const o = s.saida || { headline: true, legenda: true, transcricao: true, metricas: true, prints: true, insights: false };
   try {
     const base = nomeArquivo(s).replace(/\.md$/, '');
-    const { imagens, mapa } = await mosaicosDaSessao(s, (t) => { rotulo.textContent = t; });
-    rotulo.textContent = 'Montando o texto…';
-    const partes = dividirPartes(s, mapa, imagens);
+    const itens = s.itens.filter((v) => v.estado === 'pronto');
+    itens.forEach((v, k) => { v.num = k + 1; });
     const arquivos = [];
-    let tokens = 0;
-    partes.forEach((it, k) => {
-      const md = gerarMdIA(s, it, mapa, k + 1, partes.length);
-      tokens += TOK_TEXTO(md);
-      arquivos.push({ nome: partes.length > 1 ? `${base}-parte-${k + 1}.md` : `${base}.md`, blob: new Blob([md], { type: 'text/markdown' }) });
-    });
-    tokens += imagens.reduce((a, m) => a + m.tokens, 0);
-    rotulo.textContent = 'Salvando…';
-    if (A.salvarEm) {
-      for (const a of arquivos) A.salvarEm(base, a.nome, 'text/markdown', await blobB64(a.blob));
-      for (const im of imagens) A.salvarEm(base + '/imagens', im.nome, 'image/jpeg', await blobB64(im.blob));
+    rotulo.textContent = 'Juntando as imagens…';
+    for (const v of itens) {
+      const r = await IDB.pegar(v.codigo);
+      if (r && r.trechos && !(v.trechos && v.trechos.length)) v.trechos = r.trechos;
+      v.imagens = [];
+      v.capaColetada = !!(r && (r.arquivos || []).some((x) => /^capa\./.test(x.nome)));
+      for (const x of (r && r.arquivos) || []) {
+        const quer = /^capa\./.test(x.nome) ? o.headline || o.prints : /^pag-/.test(x.nome) ? o.headline || o.prints : /^print-/.test(x.nome) ? o.prints : false;
+        if (!quer) continue;
+        const caminho = `imagens/${pad2(v.num)}-${v.codigo}/${x.nome}`;
+        arquivos.push({ nome: caminho, blob: x.blob });
+        v.imagens.push(caminho);
+      }
     }
-    const zip = await montarZip([...arquivos, ...imagens.map((im) => ({ nome: 'imagens/' + im.nome, blob: im.blob }))]);
+    rotulo.textContent = 'Montando o arquivo bruto…';
+    const ctx = { perfil: s.perfil, itens, opcoes: o, medianas: o.metricas ? s.medianas : null, lote: s.lote, geradoEm: Date.now() };
+    const brutos = AN.mdBrutos(ctx);
+    const textos = [{ nome: 'brutos.md', blob: new Blob([brutos], { type: 'text/markdown' }) }];
+    if (o.metricas) textos.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(itens, o)], { type: 'text/csv' }) });
+    if (pref.enxuto === 's') textos.push({ nome: 'enxuto.md', blob: new Blob([gerarMdIA(s, itens.map((v, i) => ({ v, i })), {}, 1, 1)], { type: 'text/markdown' }) });
+    let nota = '';
+    if (o.prints) {
+      rotulo.textContent = 'Montando os mosaicos…';
+      try {
+        const { imagens } = await mosaicosDaSessao(s, (t) => { rotulo.textContent = t; });
+        imagens.forEach((im) => arquivos.push({ nome: 'mosaicos/' + im.nome, blob: im.blob }));
+      } catch (e) {}
+    }
+    if (o.insights) {
+      rotulo.textContent = 'A IA está analisando…';
+      const r = await relatorioIA(s, itens);
+      if (r.md) textos.push({ nome: 'relatorio-ia.md', blob: new Blob([r.md], { type: 'text/markdown' }) });
+      else nota = r.erro;
+    }
+    rotulo.textContent = 'Salvando…';
+    const todos = [...textos, ...arquivos];
+    if (A.salvarEm) {
+      for (const a of todos) {
+        const k = a.nome.lastIndexOf('/');
+        A.salvarEm(k < 0 ? base : `${base}/${a.nome.slice(0, k)}`, k < 0 ? a.nome : a.nome.slice(k + 1), a.blob.type || 'application/octet-stream', await blobB64(a.blob));
+      }
+    }
+    const zip = await montarZip(todos);
     if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
-    else { const a = document.createElement('a'); a.href = URL.createObjectURL(zip); a.download = base + '.zip'; a.click(); }
-    const resumo = `≈ ${fmtNum(tokens) || tokens} tokens · ${imagens.length} imagens${partes.length > 1 ? ` · ${partes.length} partes` : ''}`;
-    s.resumoPacote = resumo;
-    aviso(`${resumo} · salvo em Downloads › Transcritor › ${base}`);
+    else { const el = document.createElement('a'); el.href = URL.createObjectURL(zip); el.download = base + '.zip'; el.click(); }
+    s.resumoPacote = `${itens.length} posts · ${textos.map((t) => t.nome).join(', ')}`;
+    aviso(nota ? `Salvo, mas ${nota}` : `Salvo em Downloads › Transcritor › ${base} (${textos.map((t) => t.nome).join(', ')})`);
   } catch (e) {
-    aviso('Não consegui montar o pacote: ' + ((e && e.message) || 'erro'));
+    aviso('Não consegui montar os arquivos: ' + ((e && e.message) || 'erro'));
   } finally {
     btn.disabled = false;
-    rotulo.textContent = s.resumoPacote ? `Pacote para IA · ${s.resumoPacote.split(' · ')[0]}` : 'Pacote para IA';
+    rotulo.textContent = 'Baixar arquivos';
   }
 }
 const MOTOR = 'https://claude.ai/code/artifact/d7acb9a6-714c-48f6-957f-1f8fdb246853';
@@ -1495,11 +1652,11 @@ function jsonDoTexto(t) {
   if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (e) {} }
   return null;
 }
-async function groqChat(msgs) {
+async function groqChat(msgs, maxTok) {
   let ultimo = '';
   for (const modelo of await escolherModelos()) {
     for (const comFormato of [true, false]) {
-      const corpo = { model: modelo, messages: msgs, temperature: 0.3, max_tokens: 3500 };
+      const corpo = { model: modelo, messages: msgs, temperature: 0.3, max_tokens: maxTok || 3500 };
       if (comFormato) corpo.response_format = { type: 'json_object' };
       if (/gpt-oss/.test(modelo)) corpo.reasoning_effort = 'low';
       const r = await pedirGroq((id) => A.groqChat(id, JSON.stringify(corpo), pref.chave));
@@ -1539,10 +1696,10 @@ async function escolherGemini() {
   modelosGemini = (bons.length ? bons : ['gemini-flash-latest']).slice(0, 3);
   return modelosGemini;
 }
-async function geminiChat(sistema, pedido) {
+async function geminiChat(sistema, pedido, maxTok) {
   let ultimo = '';
   for (const m of await escolherGemini()) {
-    const corpo = { systemInstruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: pedido }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 6000, responseMimeType: 'application/json' } };
+    const corpo = { systemInstruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: pedido }] }], generationConfig: { temperature: 0.3, maxOutputTokens: maxTok || 6000, responseMimeType: 'application/json' } };
     const r = await pedirHttp('POST', GEM + 'models/' + m + ':generateContent?key=' + encodeURIComponent(pref.gemini), JSON.stringify(corpo));
     if (r.status === 401 || r.status === 403) throw new ErroChave();
     if (r.status === 200) {
@@ -1560,12 +1717,14 @@ async function geminiChat(sistema, pedido) {
   throw new Error(ultimo || 'sem resposta');
 }
 const temIA = () => !!((pref.gemini && A.http) || (pref.chave && A.groqChat));
-async function iaChat(sistema, pedido) {
+async function iaChat(sistema, pedido, maxTok) {
   if (pref.gemini && A.http) {
-    try { return await geminiChat(sistema, pedido); }
+    try { const j = await geminiChat(sistema, pedido, maxTok ? Math.max(maxTok, 6000) : 0); iaChat.ultimo = 'Gemini'; return j; }
     catch (e) { if (!(pref.chave && A.groqChat)) throw e; }
   }
-  return groqChat([{ role: 'system', content: sistema }, { role: 'user', content: pedido }]);
+  const j = await groqChat([{ role: 'system', content: sistema }, { role: 'user', content: pedido }], maxTok ? Math.min(maxTok, 8000) : 0);
+  iaChat.ultimo = 'Groq';
+  return j;
 }
 async function sugerirComIA(nicho, paises, chaves) {
   const lista = paises.map((c) => paisDe(c)).filter(Boolean);
@@ -1576,6 +1735,36 @@ Para cada país, liste ${porPais} perfis REAIS e ATIVOS no Instagram, criadores 
 Responda só com JSON neste formato:
 {"termos":["3 a 5 termos de busca para o nicho, em inglês e nos idiomas dos países"],"perfis":[{"usuario":"nome de usuário sem @","pais":"código do país da lista","temas":["2 a 4 temas que ele aborda, em português"],"motivo":"por que é referência, em português, até 15 palavras"}]}`;
   return iaChat('Você conhece bem criadores de conteúdo e marcas internacionais no Instagram. Responde sempre em JSON válido.', pedido);
+}
+async function buscarSemelhantes() {
+  const p = E.perfil;
+  if (!p) return;
+  if (!temIA()) { aviso('Coloque a chave do Gemini (grátis) em Ajustes para buscar semelhantes'); return; }
+  aviso('Entendendo do que o perfil trata…');
+  const l = E.lotes && E.lotes[0];
+  const fortes = ((l && [...l.grupos.top, ...l.grupos.fora]) || E.videos).slice(0, 15)
+    .map((v) => umaLinha(v.capaTexto || (v.descricao || '').split('\n').find((x) => x.trim()) || '').slice(0, 140)).filter(Boolean);
+  try {
+    const j = await iaChat('Você analisa perfis do Instagram. Responde só com JSON válido.',
+      `Perfil @${p.nome}. Categoria: ${p.categoria || '-'}. Bio: ${umaLinha(p.bio) || '-'}. Etiquetas: ${etiquetasDe(p.nome).join(', ') || '-'}.
+Começo dos posts mais fortes:\n${fortes.map((t) => '- ' + t).join('\n')}
+Diga o nicho em 2 a 5 palavras, em português, e de 3 a 6 palavras-chave, em português, dos assuntos específicos que esse perfil trata.
+JSON: {"nicho":"...","chaves":["..."]}`);
+    const nicho = umaLinha(j && j.nicho), chaves = Array.isArray(j && j.chaves) ? j.chaves.map(umaLinha).filter(Boolean).slice(0, 6) : [];
+    if (!nicho) throw new Error('sem nicho');
+    descPref.paises = (descPref.paises || []).filter((c) => c !== 'br');
+    if (!descPref.paises.length) descPref.paises = PRESETS.fortes.slice();
+    descPref.excluir = p.nome.toLowerCase();
+    descPref.chaves = chaves.join(', ');
+    gravar('descPref', descPref);
+    $('#in-nicho').value = nicho;
+    $('#in-chaves').value = chaves.join(', ');
+    $('#btn-descobrir').click();
+    aviso(`Buscando perfis lá fora parecidos com @${p.nome}`);
+    setTimeout(() => $('#form-descobrir').requestSubmit(), 300);
+  } catch (e) {
+    aviso('Não consegui entender o perfil agora: ' + ((e && e.message) || 'erro'));
+  }
 }
 const usuarioValido = (u) => /^[a-z0-9._]{2,30}$/.test(u);
 // abre o perfil na página escondida só para ler os números
@@ -1732,6 +1921,7 @@ $('#form-descobrir').addEventListener('submit', async (e) => {
         for (const u of await buscaInstagram(t)) if (!candidatos.has(u)) candidatos.set(u, { usuario: u, pais: '', motivo: `Apareceu na busca do Instagram por "${t}"` });
       } catch (e3) { if (e3 instanceof ErroLogin || e3 instanceof ErroLimite) throw e3; }
     }
+    if (descPref.excluir) { candidatos.delete(descPref.excluir); descPref.excluir = ''; gravar('descPref', descPref); }
     const lista = [...candidatos.values()].slice(0, 30);
     descFila = lista.slice();
     pintarAchados();
@@ -2236,14 +2426,19 @@ function pintarAcomp() {
 }
 
 // ---------- sessão de transcrição ----------
-$('#btn-transcrever').addEventListener('click', () => {
-  const itens = visiveis().filter((v) => E.sel.has(v.codigo)).map((v) => ({ ...v, paginas: v.paginas ? v.paginas.map((p) => ({ ...p })) : null, estado: 'fila', transcricao: '' }));
+$('#btn-transcrever').addEventListener('click', () => iniciarDownload());
+function iniciarDownload() {
+  // ordem do arquivo: a do ranking de cada lote (melhores primeiro), lote por lote
+  const ordem = (E.lotes || []).flatMap((l) => AN.ORDEM_GRUPOS.flatMap((g) => l.grupos[g]));
+  const base = ordem.length ? ordem : E.videos;
+  const itens = base.filter((v) => E.sel.has(v.codigo)).map((v) => ({ ...v, paginas: v.paginas ? v.paginas.map((p) => ({ ...p })) : null, estado: 'fila', transcricao: '' }));
   if (!itens.length) return;
-  E.sessao = { id: Date.now(), perfil: E.perfil, ficha: E.ficha || null, itens, inicio: Date.now(), fim: null, doHistorico: false };
+  const l = loteAtual();
+  E.sessao = { id: Date.now(), perfil: E.perfil, ficha: E.ficha || null, itens, inicio: Date.now(), fim: null, doHistorico: false, saida: { ...pref.saida }, autoBaixar: true, lote: l ? `${l.n} (posts ${l.ini}–${l.fim})` : '', medianas: l ? l.medianas : null };
   pintarResultado();
   ir('resultado');
   rodar();
-});
+}
 
 const rotuloSessao = (s) => (s.perfil.arquivo ? 'arquivos do celular' : '@' + s.perfil.nome);
 function tituloDe(v, i) {
@@ -2403,9 +2598,13 @@ async function rodar() {
   A.manterTelaLigada(true);
   $('#pp-sub').textContent = turboLigado() ? 'Modo turbo ⚡' : (modeloPronto ? '' : 'Ligando o motor de transcrição…');
   // o que já foi feito antes: aproveita o texto e só busca as imagens que faltam
+  const saida = s.saida || { transcricao: true, prints: !!pref.prints };
+  const nPrints = s.saida ? (saida.prints ? (pref.prints || 3) : 0) : pref.prints;
   s.itens.forEach((v) => {
     if (v.estado === 'pronto' || !jaFeito(v.codigo)) return;
     const m = memoria[v.codigo];
+    if (m.pulouFala && saida.transcricao && !ehCarr(v)) return; // da outra vez a fala não foi pedida
+    if (saida.prints && !ehCarr(v) && !(m.prints && m.prints.length)) v.faltaPrints = true;
     v.transcricao = m.transcricao || '';
     if (m.capaTexto && !v.capaTexto) v.capaTexto = m.capaTexto;
     if (m.paginas && m.paginas.length) {
@@ -2413,8 +2612,9 @@ async function rodar() {
       else m.paginas.forEach((x, k) => { if (v.paginas[k] && !v.paginas[k].texto) v.paginas[k].texto = x.texto; });
     }
     if (m.imgs && !v.imgs) v.imgs = m.imgs;
+    if (m.pulouFala) v.pulouFala = true;
     v.reuso = true;
-    if (!precisaMidia(v)) v.estado = 'pronto';
+    if (!precisaMidia(v) && !v.faltaPrints) v.estado = 'pronto';
   });
   s.itens.forEach((v, i) => pintarItem(i)); pintarPainel();
   const pendente = (i) => s.itens[i] && s.itens[i].estado !== 'pronto';
@@ -2423,6 +2623,10 @@ async function rodar() {
     if (i >= s.itens.length) return null;
     const v = s.itens[i];
     if (ehCarr(v)) return Promise.resolve({ a: null });
+    if (!v.reuso && !saida.transcricao) {
+      if (!nPrints) return Promise.resolve({ a: { audio: null, blob: null } });
+      return blobDoVideo(v).then((blob) => ({ a: { audio: null, blob } }), () => ({ a: { audio: null, blob: null } }));
+    }
     if (v.reuso) return blobDoVideo(v).then((blob) => ({ a: { audio: null, blob } }), () => ({ a: { audio: null, blob: null } }));
     return audioDe(v).then((a) => ({ a }), (e) => ({ e }));
   };
@@ -2457,7 +2661,8 @@ async function rodar() {
       proximo = carregar(proxPendente(i + 1));
       if (res.e) { v.estado = 'erro'; v.erro = res.e.message; pintarItem(i); pintarPainel(); continue; }
       try {
-        if (!v.reuso) {
+        if (!v.reuso && !saida.transcricao) { v.pulouFala = true; v.transcricao = ''; }
+        else if (!v.reuso) {
           v.estado = 'ouvindo'; pintarItem(i);
           const tr = await transcreverMelhor(res.a.audio);
           v.transcricao = tr.texto;
@@ -2468,7 +2673,7 @@ async function rodar() {
         }
         if (!v.arquivo) {
           v.estado = 'prints'; pintarItem(i);
-          try { await midiaDoVideo(v, res.a.blob); } catch (e) {}
+          try { await midiaDoVideo(v, res.a.blob, nPrints); } catch (e) {}
         }
         v.estado = 'pronto'; v.ms = Date.now() - t0;
         lembrar(v, s.perfil.nome);
@@ -2488,6 +2693,7 @@ async function rodar() {
     guardarHistorico(s);
     guardarSessao();
     const ok = s.itens.filter((x) => x.estado === 'pronto').length;
+    if (s.autoBaixar && ok) { s.autoBaixar = false; guardarSessao(); setTimeout(() => exportarPacote(), 300); }
     try { A.notificar && A.notificar('fim', `${ok} ${s.itens.some(ehCarr) ? 'posts prontos' : 'transcrições prontas'} ✓`, `${rotuloSessao(s)} · toque para ver`, totalN, totalN); } catch (e) {}
   } else {
     try { A.notificar && A.notificar('parar', '', '', 0, 0); } catch (e) {}

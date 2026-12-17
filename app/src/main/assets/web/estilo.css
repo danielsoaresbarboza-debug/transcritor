@@ -453,3 +453,50 @@ html.larg-c .grade{grid-template-columns:repeat(3,1fr)}
 html.larg-c #lista-hl,html.larg-c #lista-descobrir,html.larg-c #lista-recentes,html.larg-c #lista-acomp{display:block}
 html.larg-l{--larg:100vw}
 @media (min-width:1100px){html.larg-l{--larg:calc(100vw - var(--rail) - 48px)}html.larg-l .grade{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
+
+/* ============ v1.0.25: lotes, ranking, linha do tempo e tecladinho ============ */
+.lotes{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none;align-items:center}
+.lotes::-webkit-scrollbar{display:none}
+.chip{flex:none;min-height:38px;padding:0 13px;border-radius:999px;border:1px solid var(--borda2);background:var(--sup);font-size:13px;font-weight:700;color:var(--mudo);white-space:nowrap}
+.chip.sel{background:#2a1d14;border-color:var(--a1);color:var(--texto)}
+.chip.mais{border-style:dashed;color:#F5A35C}
+.girando-chip{animation:pulsar 1.4s infinite}
+@keyframes pulsar{50%{opacity:.6}}
+.lote-fim{flex:none;font-size:12px;color:var(--fraco);padding:0 6px}
+.visao{margin:0 0 8px}
+.visao button{height:40px;font-size:14px}
+.chips-filtro{display:flex;gap:6px;margin:0 0 12px;flex-wrap:wrap}
+.chips-filtro button{min-height:34px;padding:0 12px;border-radius:999px;font-size:12.5px;font-weight:700;color:var(--mudo);border:1px solid var(--borda)}
+.chips-filtro button.sel{color:var(--texto);background:var(--sup2);border-color:var(--borda2)}
+.grupo-cab{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 2px 2px}
+.grupo-cab b{display:block;font-size:13.5px;letter-spacing:.04em;text-transform:uppercase}
+.grupo-cab small{display:block;font-size:12px;color:var(--mudo);margin-top:2px}
+.grupo-cab.mes b{text-transform:none;letter-spacing:0;color:var(--mudo);font-size:13px}
+.marcar-grupo{flex:none;min-height:36px;padding:0 12px;border-radius:999px;border:1px solid #4a3420;color:#F5A35C;font-size:12.5px;font-weight:700}
+.vid .curva.baixa{background:rgba(30,50,80,.85);color:#A9CBFF}
+.vid .curva.recente{background:rgba(60,60,70,.85)}
+.ver-ig.semelhantes{color:#F5A35C}
+/* tecladinho */
+.teclado{position:absolute;left:0;right:0;bottom:0;z-index:5;background:#15151B;border-top:1px solid var(--borda2);border-radius:22px 22px 0 0;padding:4px max(16px, calc((100% - var(--larg))/2)) calc(var(--base) + 14px);box-shadow:0 -18px 40px rgba(0,0,0,.55)}
+.tec-cab{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:10px 2px 6px;position:relative;font-size:14px}
+.tec-cab b{font-size:15px}
+.tec-cab #tec-dica{color:var(--mudo);font-size:12.5px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tec-cab b{flex:none}
+.tec-alca{position:absolute;top:3px;left:50%;width:40px;height:4px;margin-left:-20px;border-radius:9px;background:#3a3a44}
+.tec-rap{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:none}
+.tec-rap button{flex:none;min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--borda2);font-size:12.5px;font-weight:700;color:var(--mudo)}
+.tec-rap button.sel{border-color:var(--a1);color:var(--texto);background:#2a1d14}
+.tec-ops{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}
+.tec-ops button{display:flex;align-items:center;gap:9px;min-height:48px;padding:8px 10px;border-radius:12px;background:var(--fundo);border:1px solid var(--borda2);text-align:left;font-size:13.5px;font-weight:700;color:var(--texto)}
+.tec-ops button small{display:block;font-size:11px;font-weight:500;color:var(--fraco)}
+.tec-ops button i{flex:none;width:20px;height:20px;border-radius:6px;border:2px solid #55545f;display:grid;place-items:center}
+.tec-ops button.on{border-color:rgba(255,154,61,.45)}
+.tec-ops button.on i{background:var(--grad-acao);border:0}
+.tec-ops button.on i::after{content:'';width:9px;height:5px;border:2.5px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+.tec-bts{display:flex;gap:8px}
+.tec-bts .secundario{flex:0 0 32%;height:54px}
+.tec-bts .primario{flex:1;margin:0;height:54px}
+.teclado.fechado .tec-corpo{display:none}
+@media (min-width:768px){.tec-ops{grid-template-columns:repeat(3,1fr)}}
+@media (min-width:1100px){.tec-ops{grid-template-columns:repeat(6,1fr)}.teclado{border-radius:22px 22px 0 0}}
+@media (prefers-reduced-motion:reduce){.girando-chip{animation:none}}
