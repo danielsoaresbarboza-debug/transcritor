@@ -260,10 +260,11 @@ const assinc = {
   },
   groq: async (id, wav64, chave, idioma) => {
     const fd = new FormData();
-    fd.append('model', 'whisper-large-v3-turbo');
+    const [lingua, modelo] = String(idioma || '').split('|');
+    fd.append('model', modelo || 'whisper-large-v3-turbo');
     fd.append('response_format', 'verbose_json');
     fd.append('temperature', '0');
-    if (idioma && idioma !== 'auto') fd.append('language', idioma);
+    if (lingua && lingua !== 'auto') fd.append('language', lingua);
     fd.append('file', new Blob([Buffer.from(wav64, 'base64')], { type: 'audio/wav' }), 'audio.wav');
     const r = await groqHttp('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + chave }, body: fd });
     jsApp(`window.groqResposta && window.groqResposta(${+id},${r.status},${q(r.corpo)})`);

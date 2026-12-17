@@ -1260,7 +1260,7 @@ function reiniciarWorker(msg) {
 }
 setInterval(() => {
   if (!pendentes.size) return;
-  if (turboLigado()) { reiniciarWorker('trocando para o turbo'); return; }
+  if (turboLigado() && groqLivre()) { reiniciarWorker('trocando para o turbo'); return; }
   if (!modeloPronto && Date.now() - ultimoSinal > 45000) reiniciarWorker('o download do modelo parou');
 }, 5000);
 function preaquecer() { if (turboLigado()) return; try { obterWorker().postMessage({ tipo: 'carregar', qualidade: pref.qualidade, gpu: pref.gpu }); } catch (e) {} }
@@ -1292,29 +1292,51 @@ async function transcreverGroq(audio) {
   }
   return { texto: partes.map((x) => x.texto).join(' ').replace(/\s+/g, ' ').trim(), trechos: partes.flatMap((x) => x.trechos) };
 }
+// plano grátis do Groq: cada modelo tem ~2 h de áudio por hora e ~8 h por dia. Quando um bate o limite,
+// usa o outro; quando os dois batem, espera o tempo que o Groq informa e transcreve no aparelho enquanto isso.
+const GROQ_MODELOS = ['whisper-large-v3-turbo', 'whisper-large-v3'];
+const groqBloqueio = {};
+class ErroLimiteGroq extends Error {}
+function esperaDoGroq(msg) {
+  const m = String(msg || '').match(/try again in\s+((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)/i);
+  if (!m) return 10 * 60000;
+  const h = +((m[1].match(/(\d+)h/) || [0, 0])[1]), mi = +((m[1].match(/(\d+)m/) || [0, 0])[1]), se = +((m[1].match(/([\d.]+)s/) || [0, 0])[1]);
+  return Math.max(15000, ((h * 60 + mi) * 60 + se) * 1000 + 5000);
+}
+const groqLivre = () => GROQ_MODELOS.find((x) => !(groqBloqueio[x] > Date.now()));
 async function transcreverGroqUm(audio, desloc) {
   const id = ++groqSeq;
-  const { status, corpo } = await new Promise((ok) => { groqPend.set(id, ok); A.groq(id, wavBase64(audio), pref.chave, pref.idioma); });
+  const modelo = groqLivre();
+  if (!modelo) throw new ErroLimiteGroq('limite grátis do Groq');
+  const { status, corpo } = await new Promise((ok) => { groqPend.set(id, ok); A.groq(id, wavBase64(audio), pref.chave, (pref.idioma || 'auto') + '|' + modelo); });
   let j = null; try { j = JSON.parse(corpo); } catch (e) {}
+  if (status === 429 || (j && j.error && /rate limit/i.test(j.error.message || ''))) {
+    groqBloqueio[modelo] = Date.now() + esperaDoGroq(j && j.error && j.error.message);
+    if (groqLivre()) return transcreverGroqUm(audio, desloc);
+    throw new ErroLimiteGroq('limite grátis do Groq');
+  }
   if (status === 401 || status === 403) throw new ErroChave('chave do Groq recusada');
   if (status !== 200 || !j) throw new Error((j && j.error && j.error.message) || ('Groq ' + status));
   const r1 = (x) => Math.round(x * 10) / 10;
   const trechos = (j.segments || []).map((g) => ({ ini: r1((g.start || 0) + (desloc || 0)), fim: r1((g.end || 0) + (desloc || 0)), texto: String(g.text || '').replace(/\s+/g, ' ').trim() })).filter((g) => g.texto);
   return { texto: String(j.text || '').replace(/\s+/g, ' ').trim(), trechos };
 }
-let avisouTurbo = false;
+let avisouTurbo = false, avisouLimite = 0;
 async function transcreverMelhor(audio) {
-  if (turboLigado()) {
+  if (turboLigado() && groqLivre()) {
     try { return { ...(await transcreverGroq(audio)), turbo: true }; }
     catch (e) {
-      if (e instanceof ErroChave) { pref.turbo = false; salvarPref(); aviso('A chave do Groq foi recusada. Voltei para o modo do celular.'); }
+      if (e instanceof ErroLimiteGroq) {
+        const volta = Math.min(...GROQ_MODELOS.map((x) => groqBloqueio[x] || 0));
+        if (!avisouLimite || Date.now() - avisouLimite > 30 * 60000) { avisouLimite = Date.now(); aviso(`O Groq grátis bateu o limite de áudio. Sigo transcrevendo no aparelho e volto ao turbo às ${new Date(volta).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.`); }
+      } else if (e instanceof ErroChave) { pref.turbo = false; salvarPref(); aviso('A chave do Groq foi recusada. Voltei para o modo do celular.'); }
       else if (!avisouTurbo) { avisouTurbo = true; aviso('Turbo indisponível agora (' + (e.message || 'erro').slice(0, 40) + '). Usando o celular.'); }
     }
   }
   for (let tent = 0; ; tent++) {
     try { return { ...(await comLimite(LIM.local, () => transcreverAudio(audio))), turbo: false }; }
     catch (e) {
-      if (turboLigado()) {
+      if (turboLigado() && groqLivre()) {
         try { return { ...(await transcreverGroq(audio)), turbo: true }; } catch (e2) {}
       }
       if (!(e instanceof ErroTravou) || tent >= 2) throw e;

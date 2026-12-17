@@ -785,9 +785,13 @@ public class MainActivity extends Activity {
                     c.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + limite);
                     try (OutputStream out = c.getOutputStream()) {
                         StringBuilder campos = new StringBuilder();
-                        String[][] f = idioma == null || idioma.isEmpty() || "auto".equals(idioma)
-                                ? new String[][]{{"model", "whisper-large-v3-turbo"}, {"response_format", "verbose_json"}, {"temperature", "0"}}
-                                : new String[][]{{"model", "whisper-large-v3-turbo"}, {"response_format", "verbose_json"}, {"temperature", "0"}, {"language", idioma}};
+                        // "pt|whisper-large-v3": idioma e modelo (o app troca de modelo quando um bate o limite grátis)
+                        String lingua = idioma == null ? "" : idioma, modelo = "whisper-large-v3-turbo";
+                        int barra = lingua.indexOf('|');
+                        if (barra >= 0) { modelo = lingua.substring(barra + 1); lingua = lingua.substring(0, barra); }
+                        String[][] f = lingua.isEmpty() || "auto".equals(lingua)
+                                ? new String[][]{{"model", modelo}, {"response_format", "verbose_json"}, {"temperature", "0"}}
+                                : new String[][]{{"model", modelo}, {"response_format", "verbose_json"}, {"temperature", "0"}, {"language", lingua}};
                         for (String[] kv : f) {
                             campos.append("--").append(limite).append("\r\n")
                                     .append("Content-Disposition: form-data; name=\"").append(kv[0]).append("\"\r\n\r\n")
