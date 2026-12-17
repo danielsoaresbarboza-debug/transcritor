@@ -393,6 +393,7 @@
       `Gerado em ${new Date(c.geradoEm || Date.now()).toLocaleString('pt-BR')} · ${itens.length} post${itens.length === 1 ? '' : 's'}${c.lote ? ` · lote ${c.lote}` : ''}`, '',
       '> Arquivo bruto: headlines, legendas e transcrições estão exatamente como foram coletadas, no idioma original. Nada foi resumido, traduzido, cortado ou reescrito. Interpretações da IA, quando pedidas, ficam em outro arquivo (relatorio-ia.md). As capas estão nos mosaicos capas/capas-NN.jpg (21 por arquivo, capa inteira), com o número #N de cada post embaixo da capa.', '',
     ];
+    if (c.parcial) l.push('> Entrega parcial: transcrições, legendas e métricas. Os textos das capas, as capas e os prints vêm no pacote completo, quando terminarem.', '');
     if (o.metricas && c.medianas) {
       const m = c.medianas;
       l.push('## Base do desempenho', `Fórmula: ${FORMULA}`, '');

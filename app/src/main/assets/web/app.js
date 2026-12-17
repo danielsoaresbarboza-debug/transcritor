@@ -48,7 +48,7 @@ function registrarLeitura(perfil, n) {
 function registrarDownload(s, itens, modo, pasta, arquivos) {
   if (!s || !s.perfil || !itens.length) return;
   const r = regPerfil(s.perfil.nome);
-  const ops = modo === 'tudo' ? Object.keys(OPS_CURTAS).filter((k) => (s.saida || {})[k]) : { brutos: ['headline', 'legenda', 'transcricao'], csv: ['metricas'], capas: ['capas'], relatorio: ['insights'] }[modo] || [];
+  const ops = modo === 'tudo' ? Object.keys(OPS_CURTAS).filter((k) => (s.saida || {})[k]) : { textos: ['legenda', 'transcricao'], brutos: ['headline', 'legenda', 'transcricao'], csv: ['metricas'], capas: ['capas'], relatorio: ['insights'] }[modo] || [];
   const em = Date.now();
   // mesmo download refeito na mesma sessão e modo: atualiza em vez de repetir
   const ant = r.downloads.find((d) => d.sessao === s.id && d.modo === modo);
@@ -579,7 +579,7 @@ const FILA = [];          // leituras: {id, nome, qtd, baixarTop, estado, n, msg
 const FILA_PROC = [];     // downloads esperando a sessão atual terminar: {id, nome, rotulo, montar}
 let filaSeq = 0, filaRodando = false, procRodando = false;
 const leituraAtiva = () => FILA.find((t) => t.estado === 'lendo');
-const sessaoAtiva = () => !!(E.sessao && !E.sessao.fim && E.rodando);
+const sessaoAtiva = () => rodando().length > 0;
 function enfileirarPerfil(nome) {
   nome = nome.replace(/^@/, '').trim().toLowerCase();
   if (FILA.some((t) => t.nome === nome && (t.estado === 'fila' || t.estado === 'lendo'))) { aviso(`@${nome} já está na fila`); return; }
@@ -661,7 +661,7 @@ function enfileirarDownloadTop(nome, g, tudo) {
 // uma sessão por vez: se já tem uma rodando, entra na fila de downloads
 function enfileirarSessao(d) {
   FILA_PROC.push({ id: ++filaSeq, ...d, estado: 'fila' });
-  if (sessaoAtiva()) aviso(`${d.rotulo} entrou na fila de downloads`);
+  if (rodando().length >= MAX_SESSOES) aviso(`${d.rotulo} entrou na fila de downloads`);
   pintarTarefas();
   rodarProc();
 }
@@ -672,27 +672,31 @@ async function rodarProc() {
     for (;;) {
       const d = FILA_PROC.find((x) => x.estado === 'fila');
       if (!d) break;
-      while (sessaoAtiva()) await dormir(1500);
-      d.estado = 'rodando'; pintarTarefas();
-      iniciarSessao(d, false);
-      const id = E.sessao.id;
-      await dormir(800);
-      while (E.sessao && E.sessao.id === id && (!E.sessao.fim || E.rodando || E.sessao.exportando)) await dormir(1500);
-      d.estado = 'pronto'; pintarTarefas();
+      // vários perfis ao mesmo tempo (até 2 no celular e 3 no PC); as etapas dividem os limites
+      while (rodando().length >= MAX_SESSOES) await dormir(1500);
+      d.estado = 'rodando';
+      d.s = iniciarSessao(d, false);
+      pintarTarefas();
+      const s = d.s;
+      (async () => { await dormir(800); while (!s.fim || s.exportando) await dormir(1500); d.estado = s.cancelar ? 'cancelado' : 'pronto'; pintarTarefas(); })();
+      await dormir(1200);
     }
   } finally { procRodando = false; pintarTarefas(); }
 }
+let sessSeq = 0;
 function iniciarSessao(d, mostrar) {
-  const itens = d.itens.map((v) => ({ ...v, paginas: v.paginas ? v.paginas.map((p) => ({ ...p })) : null, estado: 'fila', transcricao: '' }));
-  E.sessao = { id: Date.now(), perfil: d.perfil, ficha: d.ficha || null, itens, inicio: Date.now(), fim: null, doHistorico: false, saida: d.saida, autoBaixar: true, lote: d.lote || '', medianas: d.medianas || null, rotuloFila: d.rotulo };
-  pintarResultado();
+  const itens = d.itens.map((v) => ({ ...v, paginas: v.paginas ? v.paginas.map((p) => ({ ...p })) : null, estado: 'fila', transcricao: '', et: null }));
+  const s = { id: Date.now() + (++sessSeq), perfil: d.perfil, ficha: d.ficha || null, itens, inicio: Date.now(), fim: null, doHistorico: false, saida: d.saida, autoBaixar: true, lote: d.lote || '', medianas: d.medianas || null, rotuloFila: d.rotulo };
+  // só troca a tela de resultado se ninguém estiver olhando outra sessão em andamento
+  if (mostrar || !E.sessao || E.sessao.fim || E.sessao.doHistorico || telaAtual !== 'resultado') { E.sessao = s; pintarResultado(); }
   if (mostrar) ir('resultado');
-  rodar();
+  rodar(s);
+  return s;
 }
 function pararTudo() {
   FILA.forEach((t) => { if (t.estado === 'fila') t.estado = 'cancelado'; if (t.estado === 'lendo') t.cancelar = true; });
   FILA_PROC.forEach((d) => { if (d.estado === 'fila') d.estado = 'cancelado'; });
-  if (E.rodando) E.cancelar = true;
+  if (E.rodando) { E.cancelar = true; SESSOES.forEach((x) => { x.cancelar = true; }); }
   pararLote = true;
   aviso('Parei as tarefas');
   pintarTarefas(); notifGeral(true);
@@ -700,7 +704,13 @@ function pararTudo() {
 window.pararTudo = pararTudo;
 window.abrirDoAviso = (alvo) => {
   if (alvo === 'tarefas') { abrirFolha('f-tarefas'); return; }
-  if (alvo === 'sessao') { if (E.sessao) { pintarResultado(); ir('resultado'); } return; }
+  if (alvo === 'sessao' || String(alvo).startsWith('sessao:')) {
+    const id = String(alvo).split(':')[1];
+    const s = id && (SESSOES.find((x) => String(x.id) === id) || (ler('historico', []).find((x) => String(x.id) === id)));
+    if (s) E.sessao = SESSOES.includes(s) ? s : { ...s, doHistorico: true };
+    if (E.sessao) { pintarResultado(); ir('resultado'); }
+    return;
+  }
   if (alvo && alvo[0] === '@') abrirPerfilPronto(alvo.slice(1));
 };
 // notificação única no celular: o que está lendo + o que está transcrevendo
@@ -710,17 +720,19 @@ function notifGeral(forcar) {
   if (!forcar && Date.now() - notifUlt < 1500) return;
   notifUlt = Date.now();
   const t = leituraAtiva();
-  const s = sessaoAtiva() ? E.sessao : null;
+  const ss = rodando();
   const espera = FILA.filter((x) => x.estado === 'fila').length + FILA_PROC.filter((x) => x.estado === 'fila').length;
   try { A.trabalhando && A.trabalhando(!!t); } catch (e) {}
-  if (!t && !s) { if (notifLigada) { try { A.notificar('parar', '', '', 0, 0); } catch (e) {} notifLigada = false; } return; }
-  const feitos = s ? s.itens.filter((x) => ['pronto', 'erro', 'cancelado'].includes(x.estado)).length : 0;
+  if (!t && !ss.length) { if (notifLigada) { try { A.notificar('parar', '', '', 0, 0); } catch (e) {} notifLigada = false; } return; }
+  const soma = (k) => ss.reduce((a, x) => { const c = contaEtapa(x, k); return { tot: a.tot + c.tot, feitos: a.feitos + c.feitos }; }, { tot: 0, feitos: 0 });
+  const tx = soma('texto'), cp = soma('capa'), pr = soma('prints');
   const partes = [];
   if (t) partes.push(`Lendo @${t.nome} · ${t.n} de ${t.qtd}`);
-  if (s) partes.push(`${s.itens.some(ehCarr) ? 'Processando' : 'Transcrevendo'} ${rotuloSessao(s)} · ${feitos} de ${s.itens.length}`);
+  if (ss.length) partes.push(`${ss.length > 1 ? ss.length + ' perfis · ' : '@' + ss[0].perfil.nome + ' · '}${[tx.tot ? `falas ${tx.feitos}/${tx.tot}` : '', cp.tot ? `capas ${cp.feitos}/${cp.tot}` : '', pr.tot ? `prints ${pr.feitos}/${pr.tot}` : ''].filter(Boolean).join(' · ')}`);
   const titulo = partes[0];
   const texto = [partes[1], espera ? `${espera} na fila` : ''].filter(Boolean).join(' · ') || 'Pode usar o celular normalmente';
-  const atual = t ? t.n : feitos, total = t ? t.qtd : s.itens.length;
+  const tot = tx.tot + cp.tot + pr.tot, fe = tx.feitos + cp.feitos + pr.feitos;
+  const atual = t ? t.n : fe, total = t ? t.qtd : Math.max(1, tot);
   try { A.notificar(notifLigada ? 'progresso' : 'inicio', titulo, texto, atual, total); notifLigada = true; } catch (e) {}
 }
 function avisarPronto(titulo, texto, alvo) {
@@ -737,22 +749,30 @@ function checarBateria() {
 // pílula no topo + folha de tarefas
 function pintarTarefas(leve) {
   const t = leituraAtiva();
-  const s = sessaoAtiva() ? E.sessao : null;
+  const ss = rodando();
+  const s = ss[0] || null;
   const espera = FILA.filter((x) => x.estado === 'fila').length + FILA_PROC.filter((x) => x.estado === 'fila').length;
   const novos = FILA.filter((x) => x.estado === 'pronto' && !x.visto).length;
   const pil = $('#pilula');
   const partes = [];
   if (t) partes.push(`lendo @${t.nome} ${t.n}/${t.qtd}`);
-  if (s) partes.push(`${s.itens.some(ehCarr) ? 'processando' : 'transcrevendo'} ${s.itens.filter((x) => ['pronto', 'erro', 'cancelado'].includes(x.estado)).length}/${s.itens.length}`);
+  if (ss.length) { const tx = ss.reduce((a, x) => a + x.itens.filter((v) => v.estado === 'pronto').length, 0), tot = ss.reduce((a, x) => a + x.itens.length, 0); partes.push(`${ss.length > 1 ? ss.length + ' perfis' : '@' + s.perfil.nome} ${tx}/${tot}`); }
   if (espera) partes.push(`${espera} na fila`);
   if (!partes.length && novos) partes.push(`${novos} pronto${novos > 1 ? 's' : ''} para abrir`);
   pil.classList.toggle('oculto', !partes.length || telaAtual === 'resultado' && !t);
   document.documentElement.classList.toggle('com-pilula', !pil.classList.contains('oculto'));
   pil.classList.toggle('ativo', !!(t || s));
   $('#pilula-txt').textContent = partes.join(' · ');
-  if (leve && !$('#f-tarefas').classList.contains('on')) return;
+  if (leve && (!$('#f-tarefas').classList.contains('on') || Date.now() - (pintarTarefas.ult || 0) < 700)) return;
+  pintarTarefas.ult = Date.now();
   const linhas = [];
+  // processando agora: uma barra por etapa, para cada perfil
+  ss.forEach((x) => {
+    linhas.push(`<div class="tarefa proc"><div><b>@${esc(x.perfil.nome)} · ${x.itens.length} posts</b><small>${x.textosEntregues ? 'textos já salvos · ' : ''}começou ${new Date(x.inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</small>
+      <div class="etapas">${htmlEtapas(x)}</div></div><button type="button" class="mini-bt" data-ver-s="${x.id}">Ver</button></div>`);
+  });
   FILA.slice().reverse().forEach((x) => {
+    if (x.estado === 'lendo') { linhas.unshift(`<div class="tarefa proc"><div><b>@${esc(x.nome)} · lendo o perfil</b><small>${x.n} de ${x.qtd} posts</small><div class="etapas"><div class="etapa"><div class="barra"><i style="width:${Math.min(100, Math.round((x.n / x.qtd) * 100))}%"></i></div></div></div></div><button type="button" class="mini-bt" data-cancelar="${x.id}">Cancelar</button></div>`); return; }
     const est = { fila: 'na fila', lendo: `lendo ${x.n} de ${x.qtd}`, pronto: `${x.total} posts lidos`, erro: x.msg || 'erro', cancelado: 'cancelada' }[x.estado];
     linhas.push(`<div class="tarefa t-${x.estado}"><div><b>@${esc(x.nome)}</b><small>${esc(est)}${x.baixarTudo ? ' · baixar tudo' : x.baixarTop ? ' · baixar o Top 20' : ''}</small></div>
       ${x.estado === 'pronto' ? `<button type="button" class="mini-bt" data-abrir="${esc(x.nome)}">Abrir</button>` : ''}
@@ -761,11 +781,14 @@ function pintarTarefas(leve) {
       ${x.estado === 'erro' || x.estado === 'cancelado' ? `<button type="button" class="mini-bt" data-refazer="${esc(x.nome)}">Tentar de novo</button>` : ''}</div>`);
   });
   FILA_PROC.slice().reverse().forEach((d) => {
+    if (d.estado === 'rodando') return;
     const est = { fila: 'esperando a vez', rodando: 'baixando agora', pronto: 'pronto · arquivos em Downloads', cancelado: 'cancelado' }[d.estado];
     linhas.push(`<div class="tarefa t-${d.estado}"><div><b>${esc(d.rotulo)}</b><small>${est}</small></div>${d.estado === 'rodando' || d.estado === 'pronto' ? '<button type="button" class="mini-bt" data-sessao>Ver</button>' : ''}${d.estado === 'fila' ? `<button type="button" class="mini-bt" data-cancproc="${d.id}">Cancelar</button>` : ''}</div>`);
   });
   $('#lista-tarefas').innerHTML = linhas.join('') || '<p class="vazio-tarefas">Nenhuma tarefa. Busque um @ na tela inicial: ele entra aqui e você pode continuar usando o celular.</p>';
   $('#btn-parar-tudo').classList.toggle('oculto', !(t || s || espera));
+  ligarEtapas($('#lista-tarefas'));
+  $$('#lista-tarefas [data-ver-s]').forEach((b) => (b.onclick = () => { const x = SESSOES.find((y) => String(y.id) === b.dataset.verS); if (!x) return; fecharFolhas(); E.sessao = x; pintarResultado(); ir('resultado'); }));
   $$('#lista-tarefas [data-abrir]').forEach((b) => (b.onclick = () => { fecharFolhas(); abrirPerfilPronto(b.dataset.abrir); }));
   $$('#lista-tarefas [data-cancelar]').forEach((b) => (b.onclick = () => { const x = FILA.find((y) => y.id === +b.dataset.cancelar); if (x) { if (x.estado === 'lendo') x.cancelar = true; else x.estado = 'cancelado'; } A.toque(); pintarTarefas(); }));
   $$('#lista-tarefas [data-subir]').forEach((b) => (b.onclick = () => { const i = FILA.findIndex((y) => y.id === +b.dataset.subir); const j = FILA.findIndex((y, k) => k < i && y.estado === 'fila'); if (i > 0 && j >= 0) { const [x] = FILA.splice(i, 1); FILA.splice(j, 0, x); } A.toque(); pintarTarefas(); }));
@@ -1261,7 +1284,7 @@ async function transcreverMelhor(audio) {
     }
   }
   for (let tent = 0; ; tent++) {
-    try { return { ...(await transcreverAudio(audio)), turbo: false }; }
+    try { return { ...(await comLimite(LIM.local, () => transcreverAudio(audio))), turbo: false }; }
     catch (e) {
       if (turboLigado()) {
         try { return { ...(await transcreverGroq(audio)), turbo: true }; } catch (e2) {}
@@ -1396,7 +1419,7 @@ const IDB = (() => {
     apagar: (c) => op('readwrite', (s) => s.delete(c)).catch(() => {}),
   };
 })();
-const MAX_MIDIA = 120; // posts com imagens guardadas (os mais antigos saem)
+const MAX_MIDIA = 1500; // posts com imagens guardadas (os mais antigos saem)
 async function guardarMidia(codigo, arquivos, trechos) {
   if (!arquivos.length && !(trechos && trechos.length)) return;
   if (!trechos) { const velho = await IDB.pegar(codigo); if (velho && velho.trechos) trechos = velho.trechos; }
@@ -1601,8 +1624,7 @@ async function processarCarrossel(v, passo) {
   }
   if (!arquivos.length) throw new Error('Não consegui baixar as páginas');
   v.paginas = pags; v.nPaginas = pags.length;
-  v.imgs = arquivos.map((a) => a.nome);
-  try { await guardarMidia(v.codigo, arquivos); } catch (e) { v.imgs = []; }
+  try { v.imgs = await juntarMidia(v.codigo, arquivos); } catch (e) { v.imgs = arquivos.map((a) => a.nome); }
 }
 const textoPaginas = (v) => (v.paginas || []).map((p, k) => `Página ${k + 1}\n${p.texto || '(sem texto)'}`).join('\n\n');
 
@@ -1922,6 +1944,19 @@ async function exportarPacote(modo, sessao) {
   const o = s.saida || { headline: true, legenda: true, transcricao: true, metricas: true, prints: true, insights: false };
   try {
     const base = nomeArquivo(s).replace(/\.md$/, '');
+    if (modo === 'textos') {
+      // transcrições e legendas prontas, sem esperar capas e prints
+      const its = s.itens.filter((v) => v.estado === 'pronto' || (v.et && (v.et.texto === 'ok' || (v.et.texto === 'pulado' && !ehCarr(v)))));
+      its.forEach((v, k) => { v.num = k + 1; });
+      for (const v of its) { if (!(v.trechos && v.trechos.length)) { const r = await IDB.pegar(v.codigo).catch(() => null); if (r && r.trechos) v.trechos = r.trechos; } }
+      const md = AN.mdBrutos({ perfil: s.perfil, itens: its, opcoes: { ...o, headline: false }, medianas: o.metricas ? s.medianas : null, lote: s.lote, geradoEm: Date.now(), parcial: true });
+      const tx = [{ nome: 'brutos-textos.md', blob: new Blob([md], { type: 'text/markdown' }) }];
+      if (o.metricas) tx.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(its, { ...o, headline: false })], { type: 'text/csv' }) });
+      if (A.salvarEm) for (const a of tx) A.salvarEm(base, a.nome, a.blob.type, await blobB64(a.blob));
+      registrarDownload(s, its, 'textos', base, tx.map((a) => a.nome));
+      aviso(`Textos salvos em Downloads › Transcritor › ${base} (capas e prints vêm depois)`);
+      return;
+    }
     const itens = s.itens.filter((v) => v.estado === 'pronto');
     itens.forEach((v, k) => { v.num = k + 1; });
     const arquivos = [];
@@ -2795,7 +2830,7 @@ async function abrirHistPerfil(nome) {
     <div class="rotulo">Downloads</div>
     ${p.downloads.length ? p.downloads.map((d) => {
       const temSessao = hist.some((x) => x.id === d.sessao);
-      const modo = { tudo: 'Tudo', brutos: 'Só textos brutos', csv: 'Só tabela', capas: 'Só capas', relatorio: 'Só relatório da IA', antigo: 'Transcrição' }[d.modo] || d.modo;
+      const modo = { tudo: 'Tudo', textos: 'Textos primeiro (sem imagens)', brutos: 'Só textos brutos', csv: 'Só tabela', capas: 'Só capas', relatorio: 'Só relatório da IA', antigo: 'Transcrição' }[d.modo] || d.modo;
       return `<div class="dl"><div><b>${dataHora(d.em)} · ${d.n} post${d.n === 1 ? '' : 's'}</b>
         <small>${esc(modo)}${d.lote ? ` · lote ${esc(d.lote)}` : ''}${d.ops && d.ops.length && d.modo === 'tudo' ? ` · ${d.ops.map((k) => OPS_CURTAS[k] || k).join(', ')}` : ''}</small>
         ${d.pasta ? `<small class="dl-pasta">Downloads › Transcritor › ${esc(d.pasta)}</small>` : ''}
@@ -2952,7 +2987,7 @@ function iniciarDownload() {
   if (!itens.length) return;
   const l = loteAtual();
   const d = { perfil: E.perfil, ficha: E.ficha || null, itens, saida: { ...pref.saida }, lote: l ? `${l.n} (posts ${l.ini}–${l.fim})` : '', medianas: l ? l.medianas : null, rotulo: `${itens.length} posts de @${E.perfil.nome}` };
-  if (sessaoAtiva() || FILA_PROC.some((x) => x.estado === 'fila')) { enfileirarSessao(d); return; }
+  if (rodando().length >= MAX_SESSOES || FILA_PROC.some((x) => x.estado === 'fila')) { enfileirarSessao(d); return; }
   iniciarSessao(d, true);
 }
 
@@ -3026,9 +3061,13 @@ function pintarResultado() {
 }
 function tentarDeNovo() {
   const s = E.sessao;
-  if (!s || E.rodando) return;
-  s.itens.forEach((v, i) => { if (v.estado === 'erro' || v.estado === 'cancelado') { v.estado = 'fila'; v.erro = ''; pintarItem(i); } });
-  s.fim = null; rodar();
+  if (!s || (SESSOES.includes(s) && !s.fim)) return;
+  s.itens.forEach((v, i) => {
+    if (v.et) ['texto', 'capa', 'prints'].forEach((k) => { if (v.et[k] === 'erro') v.et[k] = 'fila'; });
+    if (v.estado === 'erro' || v.estado === 'cancelado') { v.estado = 'fila'; v.erro = ''; }
+    pintarItem(i);
+  });
+  s.fim = null; s.autoBaixar = true; s.textosEntregues = false; rodar(s);
 }
 // miniaturas da capa, prints e páginas (vêm do armazenamento do app)
 const urlsMini = new Map();
@@ -3046,8 +3085,8 @@ async function encherMiniaturas(i) {
   caixa.classList.remove('oculto');
 }
 function pintarItem(i) {
-  const v = E.sessao.itens[i], el = $('#r-' + i);
-  if (!el) return;
+  const v = E.sessao && E.sessao.itens[i], el = $('#r-' + i);
+  if (!el || !v) return;
   const c = ehCarr(v);
   const [cls, txt] = ESTADOS[v.estado] || ESTADOS.fila;
   const p = $('[data-p]', el);
@@ -3073,7 +3112,13 @@ function pintarItem(i) {
   if (!c && v.trechos && v.trechos.length && v.trechos[0].ini != null) t.textContent = transcricaoComTempo(v);
   const bc = $('[data-capa]', el);
   if (bc) { bc.classList.toggle('oculto', !v.capaTexto); $('[data-ct]', el).textContent = v.capaTexto || ''; }
-  if (v.estado === 'pronto' && v.imgs && v.imgs.length) encherMiniaturas(i);
+  if (v.et) {
+    const sinal = (k, r) => { const e = v.et[k]; return !e || e === 'pulado' ? '' : `<span class="et-${e}">${r} ${e === 'ok' ? '✓' : e === 'erro' ? '✕' : e === 'rodando' ? '…' : '·'}</span>`; };
+    let bx = $('[data-et]', el);
+    if (!bx) { bx = document.createElement('div'); bx.className = 'et-post'; bx.dataset.et = ''; p.after(bx); }
+    bx.innerHTML = [sinal('texto', 'Fala'), sinal('capa', ehCarr(v) ? 'Páginas' : 'Capa'), sinal('prints', 'Prints')].join('');
+  }
+  if ((v.estado === 'pronto' || (v.et && v.et.capa === 'ok')) && v.imgs && v.imgs.length) encherMiniaturas(i);
 }
 function pintarPainel() {
   const s = E.sessao, tot = s.itens.length;
@@ -3090,7 +3135,7 @@ function pintarPainel() {
     if (!s.doHistorico) $('#pp-sub').textContent = s.perfil.arquivo ? 'Toque no arquivo para ver o texto ou salvar só o áudio.' : 'Toque num post para ver o texto e as imagens.';
     else $('#pp-sub').textContent = `Salvo em ${new Date(s.id).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`;
   } else {
-    $('#pp-titulo').textContent = `${soVideos ? 'Transcrevendo' : 'Processando'} ${Math.min(feitos + 1, tot)} de ${tot}`;
+    $('#pp-titulo').textContent = `${soVideos ? 'Baixando' : 'Processando'} · ${feitos} de ${tot} prontos`;
     const tempos = s.itens.filter((v) => v.ms).map((v) => v.ms);
     if (tempos.length) {
       const med = tempos.reduce((a, b) => a + b, 0) / tempos.length;
@@ -3098,7 +3143,8 @@ function pintarPainel() {
       $('#pp-eta').textContent = rest > 90 ? `~${Math.round(rest / 60)} min` : `~${rest} s`;
     } else $('#pp-eta').textContent = '';
   }
-  const temPronto = prontos > 0;
+  pintarEtapas(s);
+  const temPronto = prontos > 0 || s.itens.some((v) => v.et && v.et.texto === 'ok');
   $('#acoes-sessao').classList.toggle('oculto', !temPronto || !!s.perfil.arquivo);
   $('#btn-pacote').disabled = !temPronto;
   $('#btn-motor').disabled = !temPronto;
@@ -3107,114 +3153,214 @@ function pintarPainel() {
   $('#btn-enviar span').textContent = `Enviar .md (${acumulado().length})`;
 }
 
-async function rodar() {
-  const s = E.sessao;
-  if (E.rodando) { E.cancelar = true; while (E.rodando) await new Promise((r) => setTimeout(r, 100)); }
-  E.rodando = true; E.cancelar = false;
-  A.manterTelaLigada(true);
-  $('#pp-sub').textContent = turboLigado() ? 'Modo turbo ⚡' : (modeloPronto ? '' : 'Ligando o motor de transcrição…');
-  // o que já foi feito antes: aproveita o texto e só busca as imagens que faltam
-  const saida = s.saida || { transcricao: true, prints: !!pref.prints };
-  const nPrints = s.saida ? (saida.prints ? (pref.prints || 3) : 0) : pref.prints;
-  s.itens.forEach((v) => {
-    if (v.estado === 'pronto' || !jaFeito(v.codigo)) return;
-    const m = memoria[v.codigo];
-    if (m.pulouFala && saida.transcricao && !ehCarr(v)) return; // da outra vez a fala não foi pedida
-    if (saida.prints && !ehCarr(v) && !(m.prints && m.prints.length)) v.faltaPrints = true;
-    v.transcricao = m.transcricao || '';
-    if (m.capaTexto && !v.capaTexto) v.capaTexto = m.capaTexto;
-    if (m.paginas && m.paginas.length) {
-      if (!v.paginas || !v.paginas.length) v.paginas = m.paginas.map((x) => ({ ...x }));
-      else m.paginas.forEach((x, k) => { if (v.paginas[k] && !v.paginas[k].texto) v.paginas[k].texto = x.texto; });
-    }
-    if (m.imgs && !v.imgs) v.imgs = m.imgs;
-    if (m.pulouFala) v.pulouFala = true;
-    v.reuso = true;
-    if (!precisaMidia(v) && !v.faltaPrints) v.estado = 'pronto';
+// ================= motor em etapas paralelas =================
+// Cada post tem até 3 etapas independentes: texto (baixar + transcrever), capa (imagem + texto da capa;
+// nos carrosséis, as páginas) e prints (cenas do vídeo). As etapas andam ao mesmo tempo, com limites
+// globais divididos entre todos os perfis que estão rodando.
+const LIM = (() => { const mk = (n) => ({ n, ativos: 0, fila: [] }); return { video: mk(2), transc: mk(1), local: mk(1), rede: mk(4), prints: mk(EH_PC ? 2 : 1) }; })();
+async function comLimite(l, fn) {
+  while (l.ativos >= l.n) await new Promise((ok) => l.fila.push(ok));
+  l.ativos++;
+  try { return await fn(); } finally { l.ativos--; const p = l.fila.shift(); if (p) p(); }
+}
+const blobCache = new Map();
+function guardarBlob(codigo, blob) {
+  if (!blob) return;
+  blobCache.set(codigo, blob);
+  while (blobCache.size > 6) blobCache.delete(blobCache.keys().next().value);
+}
+// junta as imagens novas com as que já estavam guardadas do post (as etapas salvam separadas)
+async function juntarMidia(codigo, novos, trechos) {
+  const velho = (await IDB.pegar(codigo).catch(() => null)) || {};
+  const mapa = new Map(((velho.arquivos) || []).map((a) => [a.nome, a]));
+  (novos || []).forEach((a) => mapa.set(a.nome, a));
+  await guardarMidia(codigo, [...mapa.values()], trechos || velho.trechos || null);
+  return [...mapa.keys()];
+}
+const SESSOES = [];
+const MAX_SESSOES = EH_PC ? 3 : 2;
+const rodando = () => SESSOES.filter((x) => !x.fim);
+function atualizarRodando() { E.rodando = rodando().length > 0; if (!E.rodando) E.cancelar = false; }
+const ETAPAS = [['texto', 'Transcrições'], ['capa', 'Capas e headlines'], ['prints', 'Prints']];
+function contaEtapa(s, k) {
+  let tot = 0, ok = 0, erro = 0, rod = 0;
+  s.itens.forEach((v) => { const e = v.et && v.et[k]; if (!e || e === 'pulado') return; tot++; if (e === 'ok') ok++; else if (e === 'erro') erro++; else if (e === 'rodando') rod++; });
+  return { tot, ok, erro, rod, feitos: ok + erro };
+}
+function estadoDoItem(v) {
+  const et = v.et || {};
+  const vals = ['texto', 'capa', 'prints'].map((k) => et[k]);
+  if (vals.some((x) => x === 'fila' || x === 'rodando')) {
+    if (et.texto === 'rodando') return v.ouvindo ? 'ouvindo' : 'baixando';
+    if (et.prints === 'rodando') return 'prints';
+    if (et.capa === 'rodando') return ehCarr(v) ? 'lendo' : 'prints';
+    return et.texto === 'ok' ? 'prints' : 'fila';
+  }
+  return et.texto === 'erro' || (ehCarr(v) && et.capa === 'erro') ? 'erro' : 'pronto';
+}
+async function etapaTexto(s, v) {
+  let audio;
+  if (v.arquivo) audio = await audioDoArquivo(v);
+  else {
+    const blob = await comLimite(LIM.video, () => blobDoVideo(v));
+    if (v.et.prints === 'fila') guardarBlob(v.codigo, blob);
+    audio = await decodificar(await blob.arrayBuffer(), 'Vídeo sem áudio');
+  }
+  v.ouvindo = true; s.pinta(v);
+  LIM.transc.n = turboLigado() ? 3 : 1;
+  const tr = await comLimite(LIM.transc, () => transcreverMelhor(audio));
+  v.ouvindo = false;
+  v.transcricao = tr.texto;
+  v.trechos = (tr.trechos || []).length > 1 || (tr.trechos || []).some((x) => x.ini != null) ? tr.trechos : null;
+  v.pulouFala = false;
+  if (v.trechos && !v.arquivo) await juntarMidia(v.codigo, [], v.trechos);
+}
+async function etapaCapa(s, v) {
+  if (ehCarr(v)) { await comLimite(LIM.rede, () => processarCarrossel(v, null)); return; }
+  let capa = null;
+  await comLimite(LIM.rede, async () => {
+    try { capa = await baixarImagem(v.capa || v.thumb); }
+    catch (e) { await atualizarUrls(v); capa = await baixarImagem(v.capa || v.thumb); }
   });
-  s.itens.forEach((v, i) => pintarItem(i)); pintarPainel();
-  const pendente = (i) => s.itens[i] && s.itens[i].estado !== 'pronto';
-  const proxPendente = (i) => { while (i < s.itens.length && !pendente(i)) i++; return i; };
-  const carregar = (i) => {
-    if (i >= s.itens.length) return null;
-    const v = s.itens[i];
-    if (ehCarr(v)) return Promise.resolve({ a: null });
-    if (!v.reuso && !saida.transcricao) {
-      if (!nPrints) return Promise.resolve({ a: { audio: null, blob: null } });
-      return blobDoVideo(v).then((blob) => ({ a: { audio: null, blob } }), () => ({ a: { audio: null, blob: null } }));
+  const nome = 'capa.' + extDe(capa);
+  if (!v.capaTexto) v.capaTexto = await lerTexto(capa);
+  v.imgs = await juntarMidia(v.codigo, [{ nome, blob: capa }]);
+}
+async function etapaPrints(s, v) {
+  let blob = blobCache.get(v.codigo);
+  if (!blob) blob = await comLimite(LIM.video, () => blobDoVideo(v));
+  blobCache.delete(v.codigo);
+  const q = await comLimite(LIM.prints, () => quadrosDoVideo(blob, s.nPrints, v.duracao));
+  v.prints = q.prints.map((p, k) => ({ nome: `print-${k + 1}.jpg`, t: p.t }));
+  if (q.cortes && q.d) { v.cortes = q.cortes; v.cortesMin = Math.round((q.cortes.length / (q.d / 60)) * 10) / 10; }
+  if (!v.capaTexto && q.prints[0] && v.et.capa !== 'ok') v.capaTexto = await lerTexto(q.prints[0].blob);
+  v.imgs = await juntarMidia(v.codigo, q.prints.map((p, k) => ({ nome: `print-${k + 1}.jpg`, blob: p.blob })));
+}
+async function rodar(s) {
+  s = s || E.sessao;
+  if (!s || SESSOES.includes(s) && !s.fim) return;
+  if (!SESSOES.includes(s)) SESSOES.push(s);
+  s.fim = null; s.cancelar = false; s.inicio = s.inicio || Date.now();
+  atualizarRodando();
+  A.manterTelaLigada(true);
+  if (E.sessao === s) $('#pp-sub').textContent = turboLigado() ? 'Modo turbo ⚡' : (modeloPronto ? '' : 'Ligando o motor de transcrição…');
+  const saida = s.saida || { transcricao: true, prints: !!pref.prints, headline: true };
+  s.nPrints = s.saida ? (saida.prints ? (pref.prints || 3) : 0) : pref.prints;
+  const querCapa = saida.headline !== false || saida.prints || saida.insights;
+  // o que já foi feito antes: aproveita o texto e só faz as etapas que faltam
+  s.itens.forEach((v) => {
+    if (v.estado === 'pronto' && v.et) return;
+    const m = jaFeito(v.codigo) ? memoria[v.codigo] : null;
+    if (m && !v.et) {
+      v.transcricao = m.transcricao || '';
+      if (m.capaTexto && !v.capaTexto) v.capaTexto = m.capaTexto;
+      if (m.paginas && m.paginas.length) {
+        if (!v.paginas || !v.paginas.length) v.paginas = m.paginas.map((x) => ({ ...x }));
+        else m.paginas.forEach((x, k) => { if (v.paginas[k] && !v.paginas[k].texto) v.paginas[k].texto = x.texto; });
+      }
+      if (m.imgs && !v.imgs) v.imgs = m.imgs;
+      if (m.pulouFala) v.pulouFala = true;
+      v.reuso = true;
     }
-    if (v.reuso) return blobDoVideo(v).then((blob) => ({ a: { audio: null, blob } }), () => ({ a: { audio: null, blob: null } }));
-    return audioDe(v).then((a) => ({ a }), (e) => ({ e }));
+    const imgs = v.imgs || [];
+    const et = v.et || {};
+    const carr = ehCarr(v);
+    const feito = (k) => et[k] === 'ok';
+    v.et = {
+      texto: carr ? 'pulado' : feito('texto') || (v.reuso && !v.pulouFala) ? 'ok' : saida.transcricao || v.arquivo ? 'fila' : 'pulado',
+      capa: v.arquivo ? 'pulado' : feito('capa') || imgs.some((n) => /^(capa|pag-)/.test(n)) ? 'ok' : (querCapa || carr) ? 'fila' : 'pulado',
+      prints: carr || v.arquivo || !s.nPrints ? 'pulado' : feito('prints') || imgs.some((n) => /^print-/.test(n)) ? 'ok' : 'fila',
+    };
+    if (v.et.texto === 'pulado' && !carr && !v.reuso) { v.pulouFala = true; v.transcricao = v.transcricao || ''; }
+    v.estado = estadoDoItem(v);
+  });
+  s.pinta = (v) => {
+    const novo = estadoDoItem(v);
+    v.estado = novo;
+    if (E.sessao === s) { const i = s.itens.indexOf(v); if (i >= 0) pintarItem(i); pintarPainel(); }
+    pintarEtapas(s);
   };
-  const totalN = s.itens.length;
-  const feitosN = () => s.itens.filter((x) => ['pronto', 'erro', 'cancelado'].includes(x.estado)).length;
-  const rotulo = s.itens.some(ehCarr) ? 'Processando' : 'Transcrevendo';
+  if (E.sessao === s) { s.itens.forEach((v, i) => pintarItem(i)); pintarPainel(); }
   notifGeral(true); pintarTarefas();
   guardarSessao();
-  let iProx = proxPendente(0);
-  let proximo = carregar(iProx);
-  for (let i = iProx; i < s.itens.length; i = proxPendente(i + 1)) {
-    if (E.cancelar || E.sessao !== s) break;
-    const v = s.itens[i];
-    const t0 = Date.now();
-    v.erro = '';
-    if (ehCarr(v)) {
-      await proximo;
-      proximo = carregar(proxPendente(i + 1));
-      v.estado = 'lendo'; pintarItem(i); pintarPainel();
+  let guardou = Date.now();
+  const proximo = (k) => s.itens.find((v) => v.et[k] === 'fila');
+  const imagem = (k) => k !== 'texto';
+  const trilha = async (k) => {
+    for (;;) {
+      if (s.cancelar || E.cancelar) return;
+      if (imagem(k) && s.pausarImagens) { await dormir(800); if (!s.itens.some((v) => v.et.texto === 'fila' || v.et.texto === 'rodando') && s.pausarImagens) { textosProntos(s); } continue; }
+      const v = proximo(k);
+      if (!v) return;
+      v.et[k] = 'rodando'; v.erro = ''; s.pinta(v);
+      const t0 = Date.now();
       try {
-        await processarCarrossel(v, (t) => { $('#pp-sub').textContent = t; });
-        v.estado = 'pronto'; v.ms = Date.now() - t0;
-        lembrar(v, s.perfil.nome);
-        $('#pp-sub').textContent = '';
-        A.toque();
+        if (k === 'texto') await etapaTexto(s, v);
+        else if (k === 'capa') await etapaCapa(s, v);
+        else await etapaPrints(s, v);
+        v.et[k] = 'ok';
       } catch (e) {
-        v.estado = E.cancelar ? 'cancelado' : 'erro'; v.erro = ((e && e.message) || 'erro').slice(0, 60);
+        v.et[k] = s.cancelar || E.cancelar ? 'fila' : 'erro';
+        if (k === 'texto' || ehCarr(v)) v.erro = ((e && e.message) || 'erro').slice(0, 60);
+        if (k === 'texto' && e instanceof ErroChave) { /* transcreverMelhor já avisou */ }
       }
-    } else {
-      v.estado = 'baixando'; pintarItem(i); pintarPainel();
-      const res = await proximo;
-      proximo = carregar(proxPendente(i + 1));
-      if (res.e) { v.estado = 'erro'; v.erro = res.e.message; pintarItem(i); pintarPainel(); continue; }
-      try {
-        if (!v.reuso && !saida.transcricao) { v.pulouFala = true; v.transcricao = ''; }
-        else if (!v.reuso) {
-          v.estado = 'ouvindo'; pintarItem(i);
-          const tr = await transcreverMelhor(res.a.audio);
-          v.transcricao = tr.texto;
-          v.trechos = (tr.trechos || []).length > 1 || (tr.trechos || []).some((x) => x.ini != null) ? tr.trechos : null;
-          if (tr.turbo) $('#pp-sub').textContent = 'Modo turbo ⚡';
-          if (!$('#pp-sub').textContent.startsWith('Baixando')) $('#pp-sub').textContent = device === 'webgpu' ? 'Usando a GPU do celular' : '';
-          else $('#pp-sub').textContent = '';
-        }
-        if (!v.arquivo) {
-          v.estado = 'prints'; pintarItem(i);
-          try { await midiaDoVideo(v, res.a.blob, nPrints); } catch (e) {}
-        }
-        v.estado = 'pronto'; v.ms = Date.now() - t0;
-        lembrar(v, s.perfil.nome);
-        A.toque();
-      } catch (e) {
-        v.estado = 'erro'; v.erro = (e.message || 'erro').slice(0, 60);
-      }
+      v.ms = (v.ms || 0) + (Date.now() - t0);
+      v.ouvindo = false;
+      s.pinta(v);
+      if (v.estado === 'pronto') lembrar(v, s.perfil.nome);
+      if (Date.now() - guardou > 3000) { guardou = Date.now(); guardarSessao(); }
+      notifGeral(); pintarTarefas(true);
+      if (k === 'texto' && !s.itens.some((x) => x.et.texto === 'fila' || x.et.texto === 'rodando')) textosProntos(s);
+      if (E.sessao === s && s.itens[0] === v && v.estado === 'pronto') { const el = $('#r-0'); if (el) el.classList.add('aberto'); }
     }
-    pintarItem(i); pintarPainel(); guardarSessao();
-    notifGeral(); pintarTarefas(true);
-    if (i === 0 && v.estado === 'pronto') $('#r-0').classList.add('aberto');
-  }
-  if (E.sessao === s) {
-    s.itens.forEach((v, i) => { if (['fila', 'baixando', 'ouvindo', 'prints', 'lendo'].includes(v.estado)) { v.estado = 'cancelado'; pintarItem(i); } });
-    s.fim = Date.now();
-    pintarPainel();
-    guardarHistorico(s);
-    guardarSessao();
-    const ok = s.itens.filter((x) => x.estado === 'pronto').length;
-    if (s.autoBaixar && ok) { s.autoBaixar = false; s.exportando = true; guardarSessao(); setTimeout(() => { s.exportando = false; exportarPacote('tudo', s); }, 300); }
-    avisarPronto(`${ok} ${s.itens.some(ehCarr) ? 'posts prontos' : 'transcrições prontas'} ✓`, `${s.rotuloFila || rotuloSessao(s)} · arquivos salvos em Downloads › Transcritor · toque para ver`, 'sessao');
-  }
-  A.manterTelaLigada(false);
-  E.rodando = false;
-  notifGeral(true); pintarTarefas();
+  };
+  const trilhas = [];
+  for (let n = 0; n < 3; n++) trilhas.push(trilha('texto'));
+  for (let n = 0; n < 4; n++) trilhas.push(trilha('capa'));
+  for (let n = 0; n < 2; n++) trilhas.push(trilha('prints'));
+  await Promise.all(trilhas);
+  s.itens.forEach((v) => { ['texto', 'capa', 'prints'].forEach((k) => { if (v.et[k] === 'rodando' || v.et[k] === 'fila') v.et[k] = s.cancelar || E.cancelar ? 'fila' : 'erro'; }); v.estado = s.cancelar || E.cancelar ? (estadoDoItem(v) === 'pronto' ? 'pronto' : 'cancelado') : estadoDoItem(v); if (v.estado === 'pronto') lembrar(v, s.perfil.nome); });
+  s.fim = Date.now();
+  if (E.sessao === s) { s.itens.forEach((v, i) => pintarItem(i)); pintarPainel(); }
+  guardarHistorico(s);
+  guardarSessao();
+  const ok = s.itens.filter((x) => x.estado === 'pronto').length;
+  if (s.autoBaixar && ok) { s.autoBaixar = false; s.exportando = true; setTimeout(() => { s.exportando = false; exportarPacote('tudo', s); }, 300); }
+  if (ok) avisarPronto(`${ok} ${s.itens.some(ehCarr) ? 'posts prontos' : 'transcrições prontas'} ✓`, `${s.rotuloFila || rotuloSessao(s)} · arquivos salvos em Downloads › Transcritor · toque para ver`, 'sessao:' + s.id);
+  const i = SESSOES.indexOf(s); if (i >= 0) SESSOES.splice(i, 1);
+  atualizarRodando();
+  if (!E.rodando) A.manterTelaLigada(false);
+  notifGeral(true); pintarTarefas(); pintarEtapas(s);
+}
+// todas as transcrições prontas: entrega os textos na hora, sem esperar capas e prints
+function textosProntos(s) {
+  if (s.textosEntregues || !s.autoBaixar) return;
+  const faltaImg = s.itens.some((v) => v.et && (v.et.capa === 'fila' || v.et.capa === 'rodando' || v.et.prints === 'fila' || v.et.prints === 'rodando'));
+  if (!faltaImg) return;
+  if (!s.itens.some((v) => v.et && v.et.texto === 'ok')) return;
+  s.textosEntregues = true;
+  exportarPacote('textos', s);
+  avisarPronto(`Textos prontos ✓ · @${s.perfil.nome}`, `Transcrições e legendas já salvas. ${s.pausarImagens ? 'Capas e prints pausados: toque para continuar quando quiser.' : 'Capas e prints continuam baixando.'}`, 'tarefas');
+}
+// barras por etapa (na tela do resultado e na folha de tarefas)
+function htmlEtapas(s) {
+  const linhas = ETAPAS.map(([k, nome]) => {
+    const c = contaEtapa(s, k);
+    if (!c.tot) return '';
+    const pct = Math.round((c.feitos / c.tot) * 100);
+    const pausada = k !== 'texto' && s.pausarImagens && !s.fim && c.feitos < c.tot;
+    return `<div class="etapa ${c.feitos === c.tot ? 'ok' : ''} ${pausada ? 'pausada' : ''}"><div class="et-linha"><span>${nome}</span><b>${c.ok}/${c.tot}${c.erro ? ` · ${c.erro} falharam` : ''}${pausada ? ' · pausado' : c.rod ? ' · ' + c.rod + ' agora' : ''}</b></div><div class="barra"><i style="width:${pct}%"></i></div></div>`;
+  }).join('');
+  const temImg = ['capa', 'prints'].some((k) => { const c = contaEtapa(s, k); return c.tot && c.feitos < c.tot; });
+  const bts = s.fim ? '' : `<div class="et-bts">${temImg ? `<button type="button" class="mini-bt" data-pausar="${s.id}">${s.pausarImagens ? '▶ Continuar capas e prints' : '⏸ Capas e prints depois'}</button>` : ''}<button type="button" class="mini-bt" data-parar-s="${s.id}">Parar</button></div>`;
+  return linhas + bts;
+}
+function ligarEtapas(raiz) {
+  $$('[data-pausar]', raiz).forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); const s = SESSOES.find((x) => String(x.id) === b.dataset.pausar); if (!s) return; s.pausarImagens = !s.pausarImagens; A.toque(); aviso(s.pausarImagens ? 'Capas e prints pausados: as transcrições seguem e saem primeiro' : 'Continuando capas e prints'); pintarEtapas(s); pintarTarefas(); }));
+  $$('[data-parar-s]', raiz).forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); const s = SESSOES.find((x) => String(x.id) === b.dataset.pararS); if (s) { s.cancelar = true; A.toque(); aviso('Parando…'); } }));
+}
+function pintarEtapas(s) {
+  if (E.sessao === s) { const el = $('#pp-etapas'); if (el) { el.innerHTML = s.itens.some((v) => v.et) ? htmlEtapas(s) : ''; ligarEtapas(el); } }
 }
 
 // ---------- sessão atual (volta para ela se o Android fechar o app) ----------
@@ -3235,7 +3381,7 @@ function restaurarSessao() {
   E.sessao = s; E.perfil = s.perfil;
   pintarResultado();
   ir('resultado');
-  if (pend) { s.fim = null; aviso('Continuando de onde parou…'); rodar(); }
+  if (pend) { s.fim = null; aviso('Continuando de onde parou…'); rodar(s); }
 }
 
 // ---------- markdown e dados ----------
