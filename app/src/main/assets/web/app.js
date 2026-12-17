@@ -1316,7 +1316,12 @@ async function transcreverMelhor(audio) {
         try { return { ...(await transcreverGroq(audio)), turbo: true }; } catch (e2) {}
       }
       if (!(e instanceof ErroTravou) || tent >= 2) throw e;
-      $('#pp-sub').textContent = 'O download do modelo parou. Tentando de novo…';
+      // o download do modelo "Precisa" (ou de GPU) travou: passa para o "Rápida", que já vem dentro do app
+      if (pref.qualidade !== 'rapida' || pref.gpu) {
+        pref.qualidade = 'rapida'; pref.gpu = false; salvarPref(); pintarAjustes();
+        aviso('O download do modelo travou. Passei para a qualidade Rápida, que já vem instalada no app.');
+      }
+      $('#pp-sub').textContent = 'Usando o modelo que já vem no app…';
     }
   }
 }
