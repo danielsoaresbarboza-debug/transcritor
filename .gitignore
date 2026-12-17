@@ -7,3 +7,4 @@ local.properties
 desktop/node_modules/
 desktop/dist/
 desktop/web/
+app/src/main/assets/web/modelos/

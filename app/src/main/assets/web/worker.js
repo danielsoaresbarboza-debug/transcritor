@@ -1,7 +1,10 @@
 // Transcrição local com Whisper (roda dentro do celular, sem servidor)
 import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
 
-env.allowLocalModels = false;
+// o modelo "rápida" já vem dentro do app (pasta modelos/); o "precisa" ainda é baixado da internet
+env.allowLocalModels = true;
+env.localModelPath = new URL('./modelos/', self.location.href).href;
+env.allowRemoteModels = true;
 env.useBrowserCache = true;
 
 const MODELOS = {

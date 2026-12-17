@@ -70,7 +70,8 @@ function servidor() {
       const dados = await fs.promises.readFile(arq);
       return new Response(dados, { status: 200, headers: { ...CABECALHOS, 'Content-Type': MIMES[path.extname(arq)] || 'application/octet-stream' } });
     } catch (e) {
-      return new Response(String(e && e.message), { status: 502, headers: CABECALHOS });
+      // arquivo que não existe responde 404 (o modelo "precisa" cai para o download da internet)
+      return new Response(String(e && e.message), { status: e && e.code === 'ENOENT' ? 404 : 502, headers: CABECALHOS });
     }
   });
 }

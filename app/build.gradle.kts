@@ -39,7 +39,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("html", "js", "css")
+        noCompress += listOf("html", "js", "css", "onnx", "json")
     }
 }
 

@@ -24,6 +24,10 @@ jobs:
         shell: bash
         run: echo "NUM=$(( $(git rev-list --count HEAD) + 100 ))" >> $GITHUB_ENV
 
+      - name: Baixar o modelo de voz para dentro do app
+        shell: bash
+        run: python3 scripts/baixar_modelo.py onnx-community/whisper-base app/src/main/assets/web/modelos
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
