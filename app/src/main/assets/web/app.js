@@ -584,7 +584,7 @@ function enfileirarPerfil(nome) {
   nome = nome.replace(/^@/, '').trim().toLowerCase();
   if (FILA.some((t) => t.nome === nome && (t.estado === 'fila' || t.estado === 'lendo'))) { aviso(`@${nome} já está na fila`); return; }
   const ocupada = !!leituraAtiva() || FILA.some((t) => t.estado === 'fila');
-  const t = { id: ++filaSeq, nome, qtd: pref.qtd, baixarTop: pref.aoTerminar === 'top', estado: 'fila', n: 0, criada: Date.now(), abrir: !ocupada };
+  const t = { id: ++filaSeq, nome, qtd: pref.qtd, baixarTop: pref.aoTerminar === 'top' || pref.aoTerminar === 'tudo', baixarTudo: pref.aoTerminar === 'tudo', estado: 'fila', n: 0, criada: Date.now(), abrir: !ocupada };
   FILA.push(t);
   aviso(ocupada ? `@${nome} entrou na fila · ${FILA.filter((x) => x.estado === 'fila').length}º` : `Lendo @${nome}… pode usar o app e sair dele, eu aviso quando terminar`);
   pintarTarefas(); checarBateria();
@@ -605,8 +605,8 @@ async function rodarFila() {
         const g = await juntarComGuardado(t.nome, r, t.qtd);
         t.estado = 'pronto'; t.total = g.videos.length; t.fim = Date.now();
         const top = g.lotes[0] ? g.lotes[0].grupos.top.length : 0;
-        avisarPronto(`@${t.nome} pronto ✓`, `${g.videos.length} posts lidos · Top ${top} marcado${t.baixarTop ? ' · baixando o Top ' + top : ''} · toque para abrir`, '@' + t.nome);
-        if (t.baixarTop) enfileirarDownloadTop(t.nome, g);
+        avisarPronto(`@${t.nome} pronto ✓`, `${g.videos.length} posts lidos · Top ${top} marcado${t.baixarTudo ? ` · baixando os ${g.videos.length}` : t.baixarTop ? ' · baixando o Top ' + top : ''} · toque para abrir`, '@' + t.nome);
+        if (t.baixarTop) enfileirarDownloadTop(t.nome, g, t.baixarTudo);
         // quem pediu e continua esperando na tela inicial vê o resultado na hora
         if (t.abrir && telaAtual === 'inicio' && !$('.folha.on')) abrirPerfilPronto(t.nome);
       } catch (e) {
@@ -627,7 +627,7 @@ async function juntarComGuardado(nome, r, qtd) {
   const maisNovoAntigo = Math.min(...r.videos.map((x) => x.data || Infinity));
   const antigos = guardado ? guardado.videos.filter((v) => !vistos.has(v.codigo) && (!r.videos.length || (v.data || 0) < maisNovoAntigo)) : [];
   const videos = [...r.videos, ...antigos];
-  const tam = guardado && guardado.tam && antigos.length ? guardado.tam.slice() : [qtd];
+  const tam = guardado && guardado.tam && antigos.length ? guardado.tam.slice() : [r.videos.length];
   const reg = { codigo: 'perfil:' + nome, em: Date.now(), perfil: r.perfil, videos: videos.map(paraItemLeve), tam, capturados: r.videos.length, limitado: r.limitado, fimFeed: r.fim, somados: antigos.length };
   await IDB.guardar(reg).catch(() => {});
   registrarLeitura(r.perfil, videos.length);
@@ -641,7 +641,8 @@ async function abrirPerfilPronto(nome) {
   E.perfil = g.perfil; E.videos = g.videos.map((v) => ({ ...v })); E.capturados = g.capturados || g.videos.length;
   E.lotesTam = (g.tam || [pref.qtd]).slice(); E.loteSel = 1; filtro = 'tudo';
   marcarNovos(); classificar();
-  E.sel = new Set(((E.lotes[0] && E.lotes[0].grupos.top) || []).map((v) => v.codigo));
+  // tudo o que foi carregado já vem marcado; quem não quiser tudo escolhe "Só Top 20" ou desmarca
+  E.sel = new Set(E.videos.map((v) => v.codigo));
   const t = FILA.find((x) => x.nome === nome && x.estado === 'pronto'); if (t) t.visto = true;
   pintarVideos(g.limitado, g.fimFeed);
   ir('videos');
@@ -650,11 +651,12 @@ async function abrirPerfilPronto(nome) {
   preaquecer();
 }
 // Top 20 do lote 1, com as opções marcadas no tecladinho
-function enfileirarDownloadTop(nome, g) {
+function enfileirarDownloadTop(nome, g, tudo) {
   const l = g.lotes[0];
-  if (!l || !l.grupos.top.length) return;
-  const itens = AN.ORDEM_GRUPOS.flatMap((k) => l.grupos[k]).filter((v) => v.grupo === 'top');
-  enfileirarSessao({ perfil: g.reg.perfil, ficha: null, itens, saida: { ...pref.saida }, lote: `${l.n} (posts ${l.ini}–${l.fim})`, medianas: l.medianas, rotulo: `Top ${itens.length} de @${nome}` });
+  if (!l) return;
+  const itens = tudo ? g.lotes.flatMap((x) => AN.ORDEM_GRUPOS.flatMap((k) => x.grupos[k])) : AN.ORDEM_GRUPOS.flatMap((k) => l.grupos[k]).filter((v) => v.grupo === 'top');
+  if (!itens.length) return;
+  enfileirarSessao({ perfil: g.reg.perfil, ficha: null, itens, saida: { ...pref.saida }, lote: tudo ? `todos (${itens.length} posts)` : `${l.n} (posts ${l.ini}–${l.fim})`, medianas: l.medianas, rotulo: tudo ? `${itens.length} posts de @${nome}` : `Top ${itens.length} de @${nome}` });
 }
 // uma sessão por vez: se já tem uma rodando, entra na fila de downloads
 function enfileirarSessao(d) {
@@ -752,7 +754,7 @@ function pintarTarefas(leve) {
   const linhas = [];
   FILA.slice().reverse().forEach((x) => {
     const est = { fila: 'na fila', lendo: `lendo ${x.n} de ${x.qtd}`, pronto: `${x.total} posts lidos`, erro: x.msg || 'erro', cancelado: 'cancelada' }[x.estado];
-    linhas.push(`<div class="tarefa t-${x.estado}"><div><b>@${esc(x.nome)}</b><small>${esc(est)}${x.baixarTop ? ' · baixar o Top 20' : ''}</small></div>
+    linhas.push(`<div class="tarefa t-${x.estado}"><div><b>@${esc(x.nome)}</b><small>${esc(est)}${x.baixarTudo ? ' · baixar tudo' : x.baixarTop ? ' · baixar o Top 20' : ''}</small></div>
       ${x.estado === 'pronto' ? `<button type="button" class="mini-bt" data-abrir="${esc(x.nome)}">Abrir</button>` : ''}
       ${x.estado === 'fila' ? `<button type="button" class="mini-bt" data-subir="${x.id}" aria-label="Subir na fila">↑</button>` : ''}
       ${x.estado === 'fila' || x.estado === 'lendo' ? `<button type="button" class="mini-bt" data-cancelar="${x.id}">Cancelar</button>` : ''}
@@ -800,7 +802,13 @@ function visiveis() {
 }
 // divide o feed em lotes e classifica cada lote separadamente
 function classificar() {
-  if (!E.lotesTam || !E.lotesTam.length) E.lotesTam = [pref.qtd];
+  if (!E.lotesTam || !E.lotesTam.length) E.lotesTam = [E.videos.length];
+  // cada lote = uma carga (a primeira, depois cada "Mais 100/200"); sobras pequenas entram no lote anterior
+  const t = E.lotesTam.filter((x) => x > 0);
+  const soma = t.reduce((a, b) => a + b, 0);
+  if (soma < E.videos.length) t.push(E.videos.length - soma);
+  for (let i = t.length - 1; i > 0; i--) if (t[i] < 30) { t[i - 1] += t[i]; t.splice(i, 1); }
+  E.lotesTam = t.length ? t : [E.videos.length];
   E.lotes = AN.dividirLotes(E.videos, E.lotesTam).map((l) => Object.assign(l, AN.agruparLote(l.itens)));
 }
 async function perfilGuardado(nome) {
@@ -895,7 +903,7 @@ const IC_CARR = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="13" height="1
 function pintarVideos(limitado, fim) {
   const p = E.perfil;
   const nc = E.videos.filter(ehCarr).length, nv = E.videos.length - nc;
-  $('#perfil-cab').innerHTML = `${avatar(p)}<div><b>${esc(p.titulo)}</b><small>@${esc(p.nome)} · ${nv} vídeo${nv === 1 ? '' : 's'}${nc ? ` · ${nc} carrosse${nc === 1 ? 'l' : 'is'}` : ''}</small></div>`;
+  $('#perfil-cab').innerHTML = `${avatar(p)}<div><b>${esc(p.titulo)}</b><small>@${esc(p.nome)} · <b>${E.videos.length}</b> carregados${p.totalPosts ? ` de ${fmtNum(p.totalPosts)} no perfil` : ''} · ${nv} vídeo${nv === 1 ? '' : 's'}${nc ? ` · ${nc} carrosse${nc === 1 ? 'l' : 'is'}` : ''}</small></div>`;
   let aviso = '';
   if (!E.videos.length) {
     aviso = `<div class="vazio-tela"><b>Nenhum vídeo ou carrossel recente</b>Os últimos posts de @${esc(p.nome)} são só fotos.${A.logado() ? '' : '<br><br><button class="link" id="btn-mais">Entrar no Instagram para buscar mais</button>'}</div>`;
@@ -1055,7 +1063,12 @@ async function carregarLote(qtd) {
     const conhecidos = new Map(E.videos.map((v) => [v.codigo, v]));
     for (const v of r.videos) { if (conhecidos.has(v.codigo)) Object.assign(conhecidos.get(v.codigo), v); else { E.videos.push(v); conhecidos.set(v.codigo, v); } }
     const novos = E.videos.length - antes;
-    if (novos) { const usados = E.lotesTam.reduce((a, b) => a + b, 0); if (antes > usados) E.lotesTam.push(antes - usados); E.lotesTam.push(novos); }
+    if (novos) {
+      const usados = E.lotesTam.reduce((a, b) => a + b, 0);
+      if (antes > usados) E.lotesTam[E.lotesTam.length - 1] += antes - usados;
+      E.lotesTam.push(novos);
+      E.videos.slice(antes).forEach((v) => E.sel.add(v.codigo)); // o que acabou de carregar entra marcado
+    }
     carregandoLote = 0;
     classificar();
     if (novos) E.loteSel = E.lotes[E.lotes.length - 1].n;
@@ -1093,13 +1106,15 @@ function pintarSel() {
   $('#teclado').classList.toggle('fechado', !pref.tecAberto);
   $('#tec-cab').setAttribute('aria-expanded', String(!!pref.tecAberto));
   $$('#tec-ops [data-op]').forEach((b) => { b.classList.toggle('on', !!o[b.dataset.op]); b.setAttribute('aria-pressed', String(!!o[b.dataset.op])); });
-  const l = loteAtual();
+  const nLotes = (E.lotes || []).length;
   $$('#tec-rap [data-rap]').forEach((b) => {
     const g = b.dataset.rap;
-    const alvo = !l || g === 'limpar' || g === 'semjá' ? [] : (g === 'lote' ? l.itens : l.grupos[g] || []);
+    const alvo = g === 'limpar' || g === 'semjá' ? [] : g === 'lote' ? E.videos : (E.lotes || []).flatMap((l) => l.grupos[g] || []);
+    if (g === 'lote') b.textContent = `Tudo carregado (${E.videos.length})`;
+    if (g === 'top') b.textContent = nLotes > 1 ? `Só 🏆 Top 20 de cada lote` : 'Só 🏆 Top 20';
     b.classList.toggle('oculto', g === 'semjá' ? !marcados.some((v) => baixado(v.codigo)) : g !== 'limpar' && g !== 'lote' && !alvo.length);
     if (g === 'semjá') b.textContent = `Tirar já baixados (${marcados.filter((v) => baixado(v.codigo)).length})`;
-    b.classList.toggle('sel', alvo.length > 0 && alvo.every((v) => E.sel.has(v.codigo)));
+    b.classList.toggle('sel', alvo.length > 0 && alvo.length === n && alvo.every((v) => E.sel.has(v.codigo)));
   });
   const b = $('#btn-transcrever');
   b.disabled = !n || !ops.length;
@@ -1118,7 +1133,13 @@ $$('#tec-rap [data-rap]').forEach((b) => b.addEventListener('click', () => {
     $$('#grade .vid').forEach((el) => el.classList.toggle('sel', E.sel.has(el.dataset.c)));
     A.toque(); pintarSel(); aviso(n ? `Tirei ${n} que você já tinha baixado` : 'Nenhum dos marcados foi baixado antes'); return;
   }
-  alternarGrupo(b.dataset.rap);
+  const g = b.dataset.rap;
+  const alvo = g === 'lote' ? E.videos : (E.lotes || []).flatMap((l) => l.grupos[g] || []);
+  if (!alvo.length) { aviso('Nenhum post nesse grupo'); return; }
+  E.sel = new Set(alvo.map((v) => v.codigo));
+  $$('#grade .vid').forEach((el) => el.classList.toggle('sel', E.sel.has(el.dataset.c)));
+  A.toque(); pintarSel();
+  aviso(g === 'lote' ? `Todos os ${alvo.length} posts carregados marcados` : `Só ${AN.GRUPOS[g].rotulo}: ${alvo.length} posts marcados`);
 }));
 $('#btn-tudo').addEventListener('click', () => { Object.keys(ROT_OP).forEach((k) => { pref.saida[k] = true; }); salvarPref(); pintarSel(); iniciarDownload(); });
 $$('#filtros button').forEach((b) => b.addEventListener('click', () => {
