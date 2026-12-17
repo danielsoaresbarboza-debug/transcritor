@@ -128,7 +128,10 @@ function criar() {
   igSessao.cookies.on('changed', () => conferirLogin());
   // tamanho da janela: lembra o último; na primeira vez, um tamanho confortável para PC
   const arqJanela = path.join(app.getPath('userData'), 'janela.json');
-  let tam = { width: 1180, height: 820 };
+  // primeira vez: 90% da área útil do monitor (Full HD → ~1730×930), centralizada
+  const { screen } = require('electron');
+  const area = screen.getPrimaryDisplay().workAreaSize;
+  let tam = { width: Math.max(900, Math.round(area.width * 0.9)), height: Math.max(640, Math.round(area.height * 0.9)) };
   try { tam = { ...tam, ...JSON.parse(fs.readFileSync(arqJanela, 'utf8')) }; } catch (e) {}
   janela = new BaseWindow({ ...tam, minWidth: 380, minHeight: 560, title: 'Transcritor', backgroundColor: '#0E0E12' });
   if (tam.maximizada) janela.maximize();

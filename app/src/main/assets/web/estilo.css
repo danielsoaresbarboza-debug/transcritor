@@ -552,3 +552,63 @@ html.com-pilula .topo{padding-top:calc(var(--topo) + 56px)}
 html.mini-p .vid .novo{display:none}
 html.mini-p .vid .dur,html.mini-p .vid .views{display:none}
 html.mini-p .vid .curva{white-space:nowrap;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis}
+
+/* ============ v1.0.28: histórico de downloads ============ */
+.vid .feito{top:auto;bottom:30px;left:6px}
+.vid .feito.baixou{background:rgba(120,170,255,.92);color:#061a33}
+html.mini-p .vid .feito{font-size:9px;padding:2px 5px;bottom:6px}
+.pv-baixado{color:#A9CBFF!important}
+.perfil-hist{width:100%;display:flex;align-items:center;gap:12px;padding:12px;margin-bottom:8px;border-radius:16px;background:var(--sup);border:1px solid var(--borda);text-align:left}
+.perfil-hist .av{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:var(--grad-acao);color:#fff}
+.perfil-hist>div{flex:1;min-width:0}
+.perfil-hist b{display:block;font-size:15px}
+.perfil-hist small{display:block;font-size:12.5px;color:var(--mudo);margin-top:2px}
+.perfil-hist .bx{color:#A9CBFF;font-weight:700}
+.perfil-hist svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--fraco);stroke-width:2}
+#f-hist-perfil{max-height:88vh;overflow:auto}
+#hist-perfil h2{margin-bottom:8px}
+.dl{display:flex;align-items:center;gap:8px;padding:11px 0;border-bottom:1px solid var(--borda)}
+.dl>div{flex:1;min-width:0}
+.dl b{display:block;font-size:14px}
+.dl small{display:block;font-size:12.5px;color:var(--mudo);margin-top:2px;overflow-wrap:anywhere}
+.dl .dl-pasta{color:#A9CBFF}
+
+/* ============ PC Full HD (1920×1080) e telas largas: layout lateral ============ */
+@media (min-width:1280px){
+  :root{--larg:1500px}
+  /* posts: tecladinho vira coluna fixa à direita, grade ocupa o resto */
+  #v-videos .teclado{top:0;left:auto;right:0;bottom:0;width:360px;border-radius:0;border-top:0;border-left:1px solid var(--borda2);box-shadow:none;padding:calc(var(--topo) + 18px) 18px 18px;display:flex;flex-direction:column;overflow:auto;background:#121217}
+  #v-videos .teclado .tec-corpo{display:block!important;flex:1}
+  #v-videos .teclado .tec-alca{display:none}
+  #v-videos .teclado .tec-cab{pointer-events:none;padding-top:0}
+  #v-videos .tec-rap{flex-wrap:wrap;overflow:visible}
+  #v-videos .tec-ops{grid-template-columns:1fr 1fr}
+  #v-videos .tec-bts{margin-top:auto;padding-top:12px}
+  #v-videos .topo,#v-videos .rolagem{padding-right:calc(360px + 28px);padding-left:28px}
+  #v-videos .respiro{height:40px!important}
+  #v-videos .grade{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+  html.mini-p #v-videos .grade{grid-template-columns:repeat(auto-fill,minmax(112px,1fr))}
+  html.mini-g #v-videos .grade{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+  /* início em duas colunas: busca à esquerda, arquivos e atalhos à direita */
+  #v-inicio .rolagem{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);column-gap:28px;align-content:start}
+  #v-inicio .rolagem>*{grid-column:1}
+  #v-inicio .rolagem>.hero{grid-column:1/-1}
+  #v-inicio .rolagem>:not(.hero):not(#form-busca):not(.atualiza):not(.respiro){grid-column:2}
+  #v-inicio .rolagem>*{align-self:start}
+  #v-inicio #form-busca{grid-row:2/span 6}
+  /* biblioteca, headlines e descobrir: colunas */
+  #lista-perfis{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}
+  #lista-perfis .perfil-hist{margin:0}
+  #lista-hl{grid-template-columns:repeat(auto-fill,minmax(420px,1fr))}
+  #lista-descobrir{grid-template-columns:repeat(auto-fill,minmax(380px,1fr))}
+  /* folhas viram janelas centralizadas */
+  .folha{max-width:720px}
+}
+@media (min-width:1700px){
+  #v-videos .teclado{width:400px}
+  #v-videos .topo,#v-videos .rolagem{padding-right:calc(400px + 32px)}
+  #v-videos .tec-ops{grid-template-columns:1fr 1fr}
+}
+
+#bloco-perfis-inicio .perfil-hist{padding:10px 12px}
+.secao-titulo .link{float:right;text-transform:none;letter-spacing:0;font-size:13px}

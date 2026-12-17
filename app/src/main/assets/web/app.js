@@ -23,6 +23,64 @@ const turboLigado = () => !!(pref.turbo && pref.chave && A.groq);
 const nomeArq = (v) => (v && v.arquivo ? (typeof v.arquivo === 'string' ? v.arquivo : v.arquivo.nome) : '');
 // ---------- memória: vídeos já transcritos (nunca transcreve de novo) ----------
 let memoria = ler('memoria', {});
+// ---------- registro: o que já foi lido e baixado de cada perfil ----------
+// perfis[nome] = { nome, titulo, primeiraVez, lidoEm, nLidos, leituras, downloads:[{id, em, n, codigos, ops, lote, pasta, arquivos, modo, sessao}] }
+// posts[codigo] = { p: perfil, em, ops, vezes }
+const registro = Object.assign({ perfis: {}, posts: {}, v: 1 }, ler('registro', {}));
+const OPS_CURTAS = { headline: 'Headline', legenda: 'Legenda', transcricao: 'Transcrição', prints: 'Prints', insights: 'Relatório IA', metricas: 'Métricas' };
+function salvarRegistro() {
+  setTimeout(() => { try { pintarPerfisInicio(); } catch (e) {} }, 0);
+  // limita o tamanho: guarda os 60 downloads mais recentes por perfil
+  Object.values(registro.perfis).forEach((p) => { if (p.downloads && p.downloads.length > 60) p.downloads = p.downloads.slice(0, 60); });
+  gravar('registro', registro);
+}
+const regPerfil = (nome) => {
+  const k = String(nome || '').toLowerCase();
+  return registro.perfis[k] || (registro.perfis[k] = { nome: k, primeiraVez: Date.now(), leituras: 0, downloads: [] });
+};
+function registrarLeitura(perfil, n) {
+  if (!perfil || perfil.arquivo) return;
+  const r = regPerfil(perfil.nome);
+  r.titulo = perfil.titulo || r.titulo; r.lidoEm = Date.now(); r.nLidos = Math.max(r.nLidos || 0, n); r.leituras = (r.leituras || 0) + 1;
+  salvarRegistro();
+}
+function registrarDownload(s, itens, modo, pasta, arquivos) {
+  if (!s || !s.perfil || !itens.length) return;
+  const r = regPerfil(s.perfil.nome);
+  const ops = modo === 'tudo' ? Object.keys(OPS_CURTAS).filter((k) => (s.saida || {})[k]) : { brutos: ['headline', 'legenda', 'transcricao'], csv: ['metricas'], capas: ['capas'], relatorio: ['insights'] }[modo] || [];
+  const em = Date.now();
+  // mesmo download refeito na mesma sessão e modo: atualiza em vez de repetir
+  const ant = r.downloads.find((d) => d.sessao === s.id && d.modo === modo);
+  const reg = { id: ant ? ant.id : em, em, n: itens.length, codigos: itens.map((v) => v.codigo), ops, lote: s.lote || '', pasta, arquivos, modo, sessao: s.id };
+  if (ant) Object.assign(ant, reg); else r.downloads.unshift(reg);
+  itens.forEach((v) => {
+    const p = registro.posts[v.codigo] || { p: r.nome, vezes: 0, ops: [] };
+    p.em = em; p.vezes = (p.vezes || 0) + (ant ? 0 : 1);
+    p.ops = [...new Set([...(p.ops || []), ...ops])];
+    registro.posts[v.codigo] = p;
+  });
+  salvarRegistro();
+}
+const baixado = (codigo) => registro.posts[codigo] || null;
+const dataCurta = (ms) => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+const dataHora = (ms) => new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+// primeira vez nesta versão: monta o registro a partir das sessões já guardadas
+if (!registro.migrado) {
+  try {
+    ler('historico', []).slice().reverse().forEach((x) => {
+      if (!x.perfil || x.perfil.arquivo) return;
+      const it = (x.itens || []).filter((v) => v.estado === 'pronto');
+      if (!it.length) return;
+      const r = regPerfil(x.perfil.nome);
+      r.titulo = x.perfil.titulo || r.titulo;
+      if (!r.downloads.some((d) => d.sessao === x.id)) r.downloads.unshift({ id: x.id, em: x.fim || x.id, n: it.length, codigos: it.map((v) => v.codigo), ops: ['transcricao'], lote: '', pasta: '', arquivos: [], modo: 'antigo', sessao: x.id });
+      it.forEach((v) => { if (!registro.posts[v.codigo]) registro.posts[v.codigo] = { p: r.nome, em: x.fim || x.id, vezes: 1, ops: ['transcricao'] }; });
+    });
+    Object.values(registro.perfis).forEach((p) => p.downloads.sort((a, b) => b.em - a.em));
+  } catch (e) {}
+  registro.migrado = true;
+  salvarRegistro();
+}
 function lembrar(v, perfil) {
   memoria[v.codigo] = {
     codigo: v.codigo, perfil, descricao: v.descricao || '', transcricao: v.transcricao || '',
@@ -571,6 +629,7 @@ async function juntarComGuardado(nome, r, qtd) {
   const tam = guardado && guardado.tam && antigos.length ? guardado.tam.slice() : [qtd];
   const reg = { codigo: 'perfil:' + nome, em: Date.now(), perfil: r.perfil, videos: videos.map(paraItemLeve), tam, capturados: r.videos.length, limitado: r.limitado, fimFeed: r.fim, somados: antigos.length };
   await IDB.guardar(reg).catch(() => {});
+  registrarLeitura(r.perfil, videos.length);
   const copia = videos.map((v) => ({ ...v }));
   const lotes = AN.dividirLotes(copia, tam).map((l) => Object.assign(l, AN.agruparLote(l.itens)));
   return { videos: copia, lotes, reg };
@@ -729,7 +788,7 @@ function avatar(p) {
 
 const ehCarr = (v) => v && v.tipo === 'carrossel';
 let filtro = 'tudo';
-const passaFiltro = (v) => (filtro === 'novos' ? v.novo : filtro === 'tudo' || (filtro === 'carrossel') === ehCarr(v));
+const passaFiltro = (v) => (filtro === 'novos' ? v.novo : filtro === 'naobaixados' ? !baixado(v.codigo) : filtro === 'baixados' ? !!baixado(v.codigo) : filtro === 'tudo' || (filtro === 'carrossel') === ehCarr(v));
 const loteAtual = () => (E.lotes || []).find((l) => l.n === E.loteSel) || (E.lotes || [])[0] || null;
 // ranking: grupos em ordem (melhores primeiro); linha do tempo: do mais novo ao mais antigo
 function visiveis() {
@@ -800,7 +859,9 @@ function pintarFicha() {
   ].filter(Boolean).join('');
   const minhas = etiquetasDe(p.nome);
   const todas = [...new Set(Object.values(etiquetas).flat())].filter((t) => !minhas.includes(t)).slice(0, 6);
-  const curto = [f.seguidores != null ? `<b>${fmtNum(f.seguidores)}</b> seguidores` : '', f.medianaViews ? `mediana <b>${fmtNum(f.medianaViews)}</b>` : '', f.foraDaCurva ? `🔥 <b>${f.foraDaCurva}</b>` : ''].filter(Boolean).join(' · ');
+  const rp = registro.perfis[p.nome.toLowerCase()];
+  const nBx = E.videos.filter((v) => baixado(v.codigo)).length;
+  const curto = [nBx ? `⬇ <b>${nBx}</b> baixados` : '', f.seguidores != null ? `<b>${fmtNum(f.seguidores)}</b> seguidores` : '', f.medianaViews ? `mediana <b>${fmtNum(f.medianaViews)}</b>` : '', f.foraDaCurva ? `🔥 <b>${f.foraDaCurva}</b>` : ''].filter(Boolean).join(' · ');
   el.classList.toggle('aberta', !!pref.fichaAberta);
   el.innerHTML = `<button type="button" class="ficha-resumo" id="ficha-resumo" aria-expanded="${!!pref.fichaAberta}"><span>${curto || 'Perfil'}</span><i>${pref.fichaAberta ? 'menos ▴' : 'detalhes ▾'}</i></button>
     <div class="ficha-mais"><div class="nums">${it || '<span>Sem números do perfil ainda</span>'}</div>
@@ -808,7 +869,8 @@ function pintarFicha() {
     <div class="etqs">${minhas.map((t) => `<button type="button" class="etq" data-tira="${esc(t)}">${esc(t)}<i>×</i></button>`).join('')}
       ${todas.map((t) => `<button type="button" class="etq sug" data-poe="${esc(t)}">+ ${esc(t)}</button>`).join('')}
       <button type="button" class="etq add" id="btn-etq">+ etiqueta</button></div>
-    <button type="button" class="acomp-btn ${acomp[p.nome.toLowerCase()] ? 'on' : ''}" id="btn-acomp">${acomp[p.nome.toLowerCase()] ? '★ Acompanhando toda semana' : '☆ Acompanhar este perfil'}</button><button type="button" class="ver-ig" id="btn-ver-perfil">Ver no Instagram ↗</button><button type="button" class="ver-ig semelhantes" id="btn-semelhantes">🔎 Buscar semelhantes lá fora</button></div>`;
+    <button type="button" class="acomp-btn ${acomp[p.nome.toLowerCase()] ? 'on' : ''}" id="btn-acomp">${acomp[p.nome.toLowerCase()] ? '★ Acompanhando toda semana' : '☆ Acompanhar este perfil'}</button><button type="button" class="ver-ig" id="btn-ver-perfil">Ver no Instagram ↗</button><button type="button" class="ver-ig semelhantes" id="btn-semelhantes">🔎 Buscar semelhantes lá fora</button>
+    ${rp && rp.downloads.length ? `<button type="button" class="ver-ig" id="btn-hist-perfil">🗂 Histórico: ${rp.downloads.length} download${rp.downloads.length > 1 ? 's' : ''} · último ${dataCurta(rp.downloads[0].em)}</button>` : ''}</div>`;
   el.classList.remove('oculto');
   const salvar = (lista) => { etiquetas[p.nome.toLowerCase()] = lista; gravar('etiquetas', etiquetas); f.etiquetas = lista; A.toque(); pintarFicha(); };
   $$('[data-tira]', el).forEach((b) => (b.onclick = () => salvar(minhas.filter((t) => t !== b.dataset.tira))));
@@ -817,6 +879,7 @@ function pintarFicha() {
   $('#ficha-resumo', el).onclick = () => { pref.fichaAberta = !pref.fichaAberta; salvarPref(); A.toque(); pintarFicha(); };
   $('#btn-ver-perfil', el).onclick = () => { A.toque(); verNoInstagram(p.nome); };
   $('#btn-semelhantes', el).onclick = () => { A.toque(); buscarSemelhantes(); };
+  if ($('#btn-hist-perfil', el)) $('#btn-hist-perfil', el).onclick = () => { A.toque(); abrirHistPerfil(p.nome); };
   $('#btn-etq', el).onclick = () => {
     const b = $('#btn-etq', el);
     b.outerHTML = '<input class="etq-in" id="in-etq" placeholder="ex.: comunicação" enterkeyhint="done">';
@@ -846,6 +909,11 @@ function pintarVideos(limitado, fim) {
   const temNovos = E.videos.some((v) => v.novo);
   $('#filtros').classList.toggle('oculto', !E.videos.length || ((!nc || !nv) && !temNovos));
   $('#filtros [data-f="novos"]').classList.toggle('oculto', !temNovos);
+  const nBaix = E.videos.filter((v) => baixado(v.codigo)).length;
+  $('#filtros [data-f="baixados"]').classList.toggle('oculto', !nBaix);
+  $('#filtros [data-f="naobaixados"]').classList.toggle('oculto', !nBaix);
+  $('#filtros [data-f="baixados"]').textContent = `⬇ Baixados ${nBaix}`;
+  $('#filtros').classList.toggle('oculto', !E.videos.length);
   if (aviso === '' && E.novidade) { $('#aviso-videos').innerHTML = `<div class="aviso-cartao novidade">${E.novidade}</div>`; }
   $$('#filtros button').forEach((b) => b.classList.toggle('sel', b.dataset.f === filtro));
   $$('#seg-visao button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.visao));
@@ -875,7 +943,7 @@ function pintarVideos(limitado, fim) {
   };
   $('#grade').innerHTML = lista.map((v, i) => `${cab(v, i)}
     <button type="button" class="vid ${E.sel.has(v.codigo) ? 'sel' : ''}" data-c="${esc(v.codigo)}" style="animation-delay:${Math.min(i, 18) * 30}ms">
-      ${jaFeito(v.codigo) ? `<span class="feito">✓ já ${ehCarr(v) ? 'lido' : 'transcrito'}</span>` : ''}
+      ${baixado(v.codigo) ? `<span class="feito baixou" title="Baixado em ${dataHora(baixado(v.codigo).em)}">⬇ ${dataCurta(baixado(v.codigo).em)}</span>` : jaFeito(v.codigo) ? `<span class="feito">✓ ${ehCarr(v) ? 'lido' : 'transcrito'}</span>` : ''}
       ${v.thumb ? `<img loading="lazy" src="${cdn(v.thumb)}" alt="" onerror="this.remove()">` : ''}
       <span class="marca-sel"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
       ${v.novo ? '<span class="novo">novo</span>' : ''}
@@ -914,6 +982,7 @@ function abrirPrevia(codigo) {
       <b>${esc(g)}${v.rank ? ` · posição ${v.rank}` : ''}</b>
       <small>${v.desemp ? `${fmtX(v.desemp.x)} a mediana (${v.desemp.base})` : 'sem desempenho calculado'}</small>
       <small>${ehCarr(v) ? 'Carrossel' : 'Vídeo'}${v.duracao ? ' · ' + fmtDur(v.duracao) : ''}${v.data ? ' · ' + new Date(v.data * 1000).toLocaleDateString('pt-BR') : ''}${jaFeito(v.codigo) ? ' · ✓ já transcrito' : ''}</small>
+      ${baixado(v.codigo) ? `<small class="pv-baixado">⬇ Baixado em ${dataHora(baixado(v.codigo).em)}${baixado(v.codigo).vezes > 1 ? ` (${baixado(v.codigo).vezes} vezes)` : ''} · ${baixado(v.codigo).ops.map((k) => OPS_CURTAS[k] || k).join(', ')}</small>` : '<small>Ainda não baixado</small>'}
     </div></div>
     ${nums ? `<div class="nums pv-nums">${nums}</div>` : ''}
     ${head ? `<div class="rotulo">Texto da capa</div><p class="pv-texto">${esc(head)}</p>` : ''}
@@ -1026,8 +1095,9 @@ function pintarSel() {
   const l = loteAtual();
   $$('#tec-rap [data-rap]').forEach((b) => {
     const g = b.dataset.rap;
-    const alvo = !l || g === 'limpar' ? [] : (g === 'lote' ? l.itens : l.grupos[g] || []);
-    b.classList.toggle('oculto', g !== 'limpar' && g !== 'lote' && !alvo.length);
+    const alvo = !l || g === 'limpar' || g === 'semjá' ? [] : (g === 'lote' ? l.itens : l.grupos[g] || []);
+    b.classList.toggle('oculto', g === 'semjá' ? !marcados.some((v) => baixado(v.codigo)) : g !== 'limpar' && g !== 'lote' && !alvo.length);
+    if (g === 'semjá') b.textContent = `Tirar já baixados (${marcados.filter((v) => baixado(v.codigo)).length})`;
     b.classList.toggle('sel', alvo.length > 0 && alvo.every((v) => E.sel.has(v.codigo)));
   });
   const b = $('#btn-transcrever');
@@ -1036,11 +1106,17 @@ function pintarSel() {
   $('#btn-tudo').disabled = !n;
   ajustarRespiro();
 }
-function ajustarRespiro() { const t = $('#teclado'), r = $('#respiro-videos'); if (t && r) r.style.height = (t.offsetHeight + 24) + 'px'; }
+function ajustarRespiro() { const t = $('#teclado'), r = $('#respiro-videos'); if (t && r) r.style.height = (innerWidth >= 1280 ? 40 : t.offsetHeight + 24) + 'px'; }
+addEventListener('resize', () => { try { ajustarRespiro(); } catch (e) {} });
 $('#tec-cab').addEventListener('click', () => { pref.tecAberto = !pref.tecAberto; salvarPref(); A.toque(); pintarSel(); });
 $$('#tec-ops [data-op]').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.op; pref.saida[k] = !pref.saida[k]; salvarPref(); A.toque(); pintarSel(); }));
 $$('#tec-rap [data-rap]').forEach((b) => b.addEventListener('click', () => {
   if (b.dataset.rap === 'limpar') { E.sel.clear(); $$('#grade .vid').forEach((el) => el.classList.remove('sel')); A.toque(); pintarSel(); return; }
+  if (b.dataset.rap === 'semjá') {
+    let n = 0; [...E.sel].forEach((c) => { if (baixado(c)) { E.sel.delete(c); n++; } });
+    $$('#grade .vid').forEach((el) => el.classList.toggle('sel', E.sel.has(el.dataset.c)));
+    A.toque(); pintarSel(); aviso(n ? `Tirei ${n} que você já tinha baixado` : 'Nenhum dos marcados foi baixado antes'); return;
+  }
   alternarGrupo(b.dataset.rap);
 }));
 $('#btn-tudo').addEventListener('click', () => { Object.keys(ROT_OP).forEach((k) => { pref.saida[k] = true; }); salvarPref(); pintarSel(); iniciarDownload(); });
@@ -1890,6 +1966,7 @@ async function exportarPacote(modo, sessao) {
       if (!txt) { aviso(nota || 'Não consegui gerar o arquivo'); return; }
       const blob = new Blob([txt], { type: mime });
       await salvar([{ nome, blob }]);
+      registrarDownload(s, itens, modo, base, [nome]);
       await entregar(`${base}-${nome}`, mime, blob);
       aviso(`Salvo em Downloads › Transcritor › ${base} › ${nome}`);
       return;
@@ -1897,6 +1974,7 @@ async function exportarPacote(modo, sessao) {
     if (modo === 'capas') {
       if (!imgsCapas.length) { aviso('Nenhuma capa guardada para esses posts'); return; }
       await salvar(imgsCapas);
+      registrarDownload(s, itens, 'capas', base, imgsCapas.map((a) => a.nome));
       await entregar(`${base}-capas.zip`, 'application/zip', await montarZip(imgsCapas));
       aviso(`Salvo: ${imgsCapas.length} mosaico${imgsCapas.length > 1 ? 's' : ''} de capas`);
       return;
@@ -1909,6 +1987,7 @@ async function exportarPacote(modo, sessao) {
     passo('Salvando…');
     const todos = [...textos, ...imgsCapas, ...arquivos];
     await salvar(todos);
+    registrarDownload(s, itens, 'tudo', base, [...textos.map((t) => t.nome), ...(imgsCapas.length ? [`capas/ (${imgsCapas.length})`] : []), ...(arquivos.length ? [`mosaicos por post (${arquivos.length})`] : [])]);
     await entregar(base + '.zip', 'application/zip', await montarZip(todos));
     s.resumoPacote = `${itens.length} posts · ${textos.map((t) => t.nome).join(', ')}`;
     aviso(nota ? `Salvo, mas ${nota}` : `Salvo em Downloads › Transcritor › ${base} (${textos.map((t) => t.nome).join(', ')})`);
@@ -2653,15 +2732,72 @@ $('#btn-hl-ia').addEventListener('click', async () => {
 
 // ---------- abas: início e biblioteca ----------
 $('#tab-inicio').addEventListener('click', () => { A.toque(); ir('inicio'); });
+// tela inicial: os últimos perfis, com o que já foi baixado de cada um
+function pintarPerfisInicio() {
+  const lista = Object.values(registro.perfis).filter((p) => p.lidoEm || p.downloads.length).sort((a, b) => Math.max(b.lidoEm || 0, (b.downloads[0] || {}).em || 0) - Math.max(a.lidoEm || 0, (a.downloads[0] || {}).em || 0)).slice(0, 4);
+  $('#bloco-perfis-inicio').classList.toggle('oculto', !lista.length);
+  $('#perfis-inicio').innerHTML = lista.map((p) => {
+    const nPosts = Object.values(registro.posts).filter((x) => x.p === p.nome).length;
+    const ult = p.downloads[0];
+    return `<button type="button" class="perfil-hist" data-p="${esc(p.nome)}"><span class="av">${esc(p.nome[0].toUpperCase())}</span>
+      <div><b>@${esc(p.nome)}</b><small>${nPosts ? `<span class="bx">⬇ ${nPosts} baixados</span>` : 'nada baixado ainda'}${ult ? ` · último ${dataCurta(ult.em)}` : p.lidoEm ? ` · lido ${dataCurta(p.lidoEm)}` : ''}</small></div>
+      <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>`;
+  }).join('');
+  $$('#perfis-inicio .perfil-hist').forEach((b) => (b.onclick = () => { A.toque(); abrirHistPerfil(b.dataset.p); }));
+}
+$('#ver-todos-perfis').addEventListener('click', () => { A.toque(); $('#btn-biblioteca').click(); setTimeout(() => { const a = $('#bloco-perfis'); a && a.scrollIntoView({ behavior: 'smooth' }); }, 300); });
+function pintarPerfisBib() {
+  const lista = Object.values(registro.perfis).filter((p) => p.lidoEm || p.downloads.length).sort((a, b) => Math.max(b.lidoEm || 0, (b.downloads[0] || {}).em || 0) - Math.max(a.lidoEm || 0, (a.downloads[0] || {}).em || 0));
+  $('#bloco-perfis').classList.toggle('oculto', !lista.length);
+  $('#perfis-tit').textContent = `Perfis · ${lista.length}`;
+  $('#lista-perfis').innerHTML = lista.map((p) => {
+    const nPosts = Object.values(registro.posts).filter((x) => x.p === p.nome).length;
+    const ult = p.downloads[0];
+    return `<button type="button" class="perfil-hist" data-p="${esc(p.nome)}"><span class="av">${esc(p.nome[0].toUpperCase())}</span>
+      <div><b>@${esc(p.nome)}</b><small>${p.nLidos ? `${p.nLidos} lidos · ` : ''}${nPosts ? `<span class="bx">⬇ ${nPosts} baixados</span>` : 'nada baixado ainda'}</small>
+      <small>${ult ? `último download ${dataHora(ult.em)}` : p.lidoEm ? `lido em ${dataHora(p.lidoEm)}` : ''}</small></div>
+      <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>`;
+  }).join('');
+  $$('#lista-perfis .perfil-hist').forEach((b) => (b.onclick = () => { A.toque(); abrirHistPerfil(b.dataset.p); }));
+}
+async function abrirHistPerfil(nome) {
+  const p = registro.perfis[String(nome).toLowerCase()];
+  if (!p) return;
+  const nPosts = Object.values(registro.posts).filter((x) => x.p === p.nome).length;
+  const temCache = !!(await perfilGuardado(p.nome));
+  const hist = ler('historico', []);
+  $('#hist-perfil').innerHTML = `<h2>@${esc(p.nome)}</h2>
+    <div class="nums pv-nums"><span><b>${p.nLidos || 0}</b> posts lidos</span><span><b>${nPosts}</b> baixados</span><span><b>${p.downloads.length}</b> download${p.downloads.length === 1 ? '' : 's'}</span></div>
+    <p class="nota">${p.primeiraVez ? `Primeira vez em ${dataHora(p.primeiraVez)}` : ''}${p.lidoEm ? ` · lido por último em ${dataHora(p.lidoEm)}` : ''}</p>
+    <div class="pv-bts">${temCache ? '<button type="button" class="secundario" id="hp-abrir">Abrir posts</button>' : ''}<button type="button" class="primario" id="hp-ler"><span>Ler de novo</span></button></div>
+    <div class="rotulo">Downloads</div>
+    ${p.downloads.length ? p.downloads.map((d) => {
+      const temSessao = hist.some((x) => x.id === d.sessao);
+      const modo = { tudo: 'Tudo', brutos: 'Só textos brutos', csv: 'Só tabela', capas: 'Só capas', relatorio: 'Só relatório da IA', antigo: 'Transcrição' }[d.modo] || d.modo;
+      return `<div class="dl"><div><b>${dataHora(d.em)} · ${d.n} post${d.n === 1 ? '' : 's'}</b>
+        <small>${esc(modo)}${d.lote ? ` · lote ${esc(d.lote)}` : ''}${d.ops && d.ops.length && d.modo === 'tudo' ? ` · ${d.ops.map((k) => OPS_CURTAS[k] || k).join(', ')}` : ''}</small>
+        ${d.pasta ? `<small class="dl-pasta">Downloads › Transcritor › ${esc(d.pasta)}</small>` : ''}
+        ${d.arquivos && d.arquivos.length ? `<small>${esc(d.arquivos.join(' · '))}</small>` : ''}</div>
+        ${temSessao ? `<button type="button" class="mini-bt" data-sessao-h="${d.sessao}">Ver</button>` : ''}</div>`;
+    }).join('') : '<p class="nota">Nenhum download ainda.</p>'}`;
+  const ab = $('#hp-abrir'); if (ab) ab.onclick = () => { fecharFolhas(); abrirPerfilPronto(p.nome); };
+  $('#hp-ler').onclick = () => { fecharFolhas(); buscar(p.nome); };
+  $$('#hist-perfil [data-sessao-h]').forEach((b) => (b.onclick = () => {
+    const x = ler('historico', []).find((y) => String(y.id) === b.dataset.sessaoH);
+    if (!x) return;
+    fecharFolhas(); E.sessao = { ...x, doHistorico: true }; pintarResultado(); ir('resultado');
+  }));
+  abrirFolha('f-hist-perfil');
+}
 function pintarBiblioteca() {
-  pintarAcomp(); pintarRecentes();
+  pintarAcomp(); pintarRecentes(); pintarPerfisBib();
   const nBanco = Object.keys(banco).length, perfisBanco = new Set(Object.values(banco).map((x) => x.perfil)).size;
   const nAcomp = Object.keys(acomp).length, nHist = ler('historico', []).length, nAcum = acumulado().length;
   $('#bib-resumo').innerHTML = `
     <div class="bib-nums">
       <button type="button" data-ir="headlines"><b>${nBanco}</b><small>headlines de ${perfisBanco} perfil${perfisBanco === 1 ? '' : 's'}</small></button>
       <button type="button" data-ir="acomp"><b>${nAcomp}</b><small>perfis acompanhados</small></button>
-      <button type="button" data-ir="recentes"><b>${nHist}</b><small>coletas recentes</small></button>
+      <button type="button" data-ir="perfis"><b>${Object.keys(registro.perfis).length}</b><small>perfis · ${Object.keys(registro.posts).length} posts baixados</small></button>
     </div>
     <div class="rotulo">Arquivo acumulado · ${nAcum} post${nAcum === 1 ? '' : 's'} transcritos</div>
     <div class="acoes-sessao" style="margin:0">
@@ -2673,10 +2809,10 @@ function pintarBiblioteca() {
   $$('#bib-resumo [data-ir]').forEach((b) => (b.onclick = () => {
     A.toque();
     if (b.dataset.ir === 'headlines') return $('#btn-headlines').click();
-    const alvo = $(b.dataset.ir === 'acomp' ? '#bloco-acomp' : '#bloco-recentes');
+    const alvo = $(b.dataset.ir === 'acomp' ? '#bloco-acomp' : b.dataset.ir === 'perfis' ? '#bloco-perfis' : '#bloco-recentes');
     if (alvo && !alvo.classList.contains('oculto')) alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
-  $('#bib-vazio').classList.toggle('oculto', !!(nBanco || nAcomp || nHist || nAcum));
+  $('#bib-vazio').classList.toggle('oculto', !!(nBanco || nAcomp || nHist || nAcum || Object.keys(registro.perfis).length));
 }
 $('#btn-biblioteca').addEventListener('click', () => { A.toque(); pintarBiblioteca(); ir('biblioteca'); });
 
@@ -3437,6 +3573,6 @@ window.aoAtualizacao = (estado, pct, msg) => {
 $('#btn-checar').addEventListener('click', () => { A.toque(); checarAtualizacao(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checarAtualizacao(false); });
 
-pintarQtd(); pintarAjustes(); atualizarConta(); pintarRecentes(); pintarAcomp(); pintarAbas(telaAtual);
+pintarQtd(); pintarAjustes(); pintarPerfisInicio(); atualizarConta(); pintarRecentes(); pintarAcomp(); pintarAbas(telaAtual);
 setTimeout(() => checarAtualizacao(false), 1500);
 restaurarSessao();
