@@ -20,7 +20,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Número da versão (igual no celular e no PC: commits + 100)
+      - name: Numero da versao igual no celular e no PC (commits + 100)
         shell: bash
         run: echo "NUM=$(( $(git rev-list --count HEAD) + 100 ))" >> $GITHUB_ENV
 
