@@ -136,12 +136,17 @@ const E = { perfil: null, videos: [], sel: new Set(), fila: [], rodando: false, 
 
 // ---------- navegação ----------
 let telaAtual = 'inicio';
-const ABAS = ['inicio', 'descobrir', 'headlines', 'biblioteca'];
+const ABAS = ['inicio', 'baixados', 'biblioteca', 'headlines', 'descobrir'];
+// telas de dentro de cada seção (o menu continua aceso na seção certa)
+const SECAO = { videos: 'biblioteca', arquivo: 'biblioteca', resultado: 'biblioteca', busca: 'baixados', extrator: 'inicio' };
+const telaLarga = () => innerWidth >= 1100;
 function pintarAbas(nome) {
   const nav = $('#abas');
   if (!nav) return;
-  nav.classList.toggle('oculto', !ABAS.includes(nome));
-  $$('#abas [data-aba]').forEach((b) => { const on = b.dataset.aba === nome; b.classList.toggle('sel', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
+  // no PC o menu lateral fica em todas as telas; no celular, só nas seções principais
+  nav.classList.toggle('oculto', !ABAS.includes(nome) && !telaLarga());
+  const sec = ABAS.includes(nome) ? nome : SECAO[nome] || '';
+  $$('#abas [data-aba]').forEach((b) => { const on = b.dataset.aba === sec; b.classList.toggle('sel', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
 }
 function ir(nome) {
   pintarAbas(nome);
@@ -159,7 +164,8 @@ window.voltar = () => {
   if (telaAtual === 'resultado') { if (!E.rodando) esquecerSessao(); ir(E.sessao && E.sessao.doHistorico ? 'inicio' : (E.videos.length ? 'videos' : 'inicio')); return true; }
   if (telaAtual === 'videos' && E.voltarPara === 'descobrir') { E.voltarPara = ''; ir('descobrir'); return true; }
   if (telaAtual === 'arquivo') { ir(E.voltarArquivo || 'biblioteca'); return true; }
-  if (telaAtual === 'busca') { ir('biblioteca'); return true; }
+  if (telaAtual === 'busca') { ir('baixados'); return true; }
+  if (telaAtual === 'baixados') { ir('inicio'); return true; }
   if (telaAtual === 'videos' || telaAtual === 'extrator' || telaAtual === 'descobrir' || telaAtual === 'headlines' || telaAtual === 'biblioteca') { ir('inicio'); return true; }
   return false;
 };
@@ -208,6 +214,7 @@ function pintarAjustes() {
   $$('[data-grupo="prints"] button').forEach((b) => b.classList.toggle('sel', +b.dataset.v === pref.prints));
   $$('[data-grupo="texto"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.texto));
   $$('[data-grupo="largura"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.largura));
+  try { pintarResumoColeta(); } catch (e) {}
   ['aoTerminar', 'mini', 'enxuto', 'printsModo'].forEach((g) => $$(`[data-grupo="${g}"] button`).forEach((b) => b.classList.toggle('sel', b.dataset.v === pref[g])));
   $('#chk-texto').checked = !!pref.lerTexto;
   $('#chk-turbo').checked = !!pref.turbo;
@@ -298,7 +305,7 @@ $('#btn-ajustes').addEventListener('click', () => { pintarAjustes(); abrirFolha(
 $('#btn-ajustes2').addEventListener('click', () => { pintarAjustes(); abrirFolha('f-ajustes'); });
 
 // ---------- início ----------
-function pintarQtd() { $$('#seg-qtd button').forEach((b) => b.classList.toggle('sel', +b.dataset.q === pref.qtd)); }
+function pintarQtd() { $$('#seg-qtd button').forEach((b) => b.classList.toggle('sel', +b.dataset.q === pref.qtd)); try { pintarResumoColeta(); } catch (e) {} }
 $$('#seg-qtd button').forEach((b) => b.addEventListener('click', () => { pref.qtd = +b.dataset.q; salvarPref(); pintarQtd(); A.toque(); }));
 
 function limparPerfil(t) {
@@ -806,10 +813,16 @@ function pintarTarefas(leve) {
   if (ss.length) { const tx = ss.reduce((a, x) => a + x.itens.filter((v) => v.estado === 'pronto').length, 0), tot = ss.reduce((a, x) => a + x.itens.length, 0); partes.push(`${ss.length > 1 ? ss.length + ' perfis' : '@' + s.perfil.nome} ${tx}/${tot}`); }
   if (espera) partes.push(`${espera} na fila`);
   if (!partes.length && novos) partes.push(`${novos} pronto${novos > 1 ? 's' : ''} para abrir`);
-  pil.classList.toggle('oculto', !partes.length || telaAtual === 'resultado' && !t);
+  pil.classList.toggle('oculto', !partes.length || (telaAtual === 'resultado' && !t) || telaLarga());
   document.documentElement.classList.toggle('com-pilula', !pil.classList.contains('oculto'));
   pil.classList.toggle('ativo', !!(t || s));
   $('#pilula-txt').textContent = partes.join(' · ');
+  const at = $('#abas-tarefas');
+  if (at) {
+    const barra = (pct) => `<div class="barra"><i style="width:${Math.max(3, Math.min(100, pct))}%"></i></div>`;
+    at.innerHTML = (t || ss.length || espera || novos) ? `<div class="rotulo">Tarefas</div>${t ? `<button type="button" class="at-item" data-at><b>@${esc(t.nome)}</b><small>lendo ${t.n}/${t.qtd}</small>${barra((t.n / t.qtd) * 100)}</button>` : ''}${ss.map((x) => { const tot = x.itens.length, ok = x.itens.filter((v) => v.estado === 'pronto').length; return `<button type="button" class="at-item" data-at><b>@${esc(x.perfil.nome)}</b><small>${ok}/${tot} prontos${x.pausarImagens ? ' · imagens pausadas' : ''}</small>${barra((ok / tot) * 100)}</button>`; }).join('')}${espera ? `<small class="at-fila">${espera} na fila</small>` : ''}${!t && !ss.length && novos ? `<button type="button" class="at-item" data-at><small>${novos} pronto${novos > 1 ? 's' : ''} para abrir</small></button>` : ''}` : '';
+    $$('#abas-tarefas [data-at]').forEach((b) => (b.onclick = () => { A.toque(); pintarTarefas(); abrirFolha('f-tarefas'); }));
+  }
   if (leve && (!$('#f-tarefas').classList.contains('on') || Date.now() - (pintarTarefas.ult || 0) < 700)) return;
   pintarTarefas.ult = Date.now();
   const linhas = [];
@@ -973,7 +986,7 @@ const IC_CARR = '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="13" height="1
 function pintarVideos(limitado, fim) {
   const p = E.perfil;
   const nc = E.videos.filter(ehCarr).length, nv = E.videos.length - nc;
-  $('#perfil-cab').innerHTML = `${avatar(p)}<div><b>${esc(p.titulo)}</b><small>@${esc(p.nome)} · <b>${E.videos.length}</b> carregados${p.totalPosts ? ` de ${fmtNum(p.totalPosts)} no perfil` : ''} · ${nv} vídeo${nv === 1 ? '' : 's'}${nc ? ` · ${nc} carrosse${nc === 1 ? 'l' : 'is'}` : ''}</small></div>`;
+  $('#perfil-cab').innerHTML = `${avatar(p)}<div><b>${esc(p.titulo)}</b><small>@${esc(p.nome)} · <span class="n-carr">${E.videos.length}</span> carregados${p.totalPosts ? ` de ${fmtNum(p.totalPosts)} no perfil` : ''} · ${nv} vídeo${nv === 1 ? '' : 's'}${nc ? ` · ${nc} carrosse${nc === 1 ? 'l' : 'is'}` : ''}</small></div>`;
   let aviso = '';
   if (!E.videos.length) {
     aviso = `<div class="vazio-tela"><b>Nenhum vídeo ou carrossel recente</b>Os últimos posts de @${esc(p.nome)} são só fotos.${A.logado() ? '' : '<br><br><button class="link" id="btn-mais">Entrar no Instagram para buscar mais</button>'}</div>`;
@@ -1175,6 +1188,7 @@ function pintarSel() {
   $('#tec-dica').textContent = !ops.length ? 'escolha o que baixar ▴' : pref.tecAberto ? tempoTxt + ' ▾' : `${ops.map((k) => ROT_OP[k]).join(' · ')} ▴`;
   $('#teclado').classList.toggle('fechado', !pref.tecAberto);
   $('#tec-cab').setAttribute('aria-expanded', String(!!pref.tecAberto));
+  $$('#tec-presets [data-p]').forEach((b) => { const p = PRESETS_SAIDA[b.dataset.p]; b.classList.toggle('sel', Object.keys(p).every((k) => !!o[k] === p[k])); });
   $$('#tec-ops [data-op]').forEach((b) => { b.classList.toggle('on', !!o[b.dataset.op]); b.setAttribute('aria-pressed', String(!!o[b.dataset.op])); });
   const nLotes = (E.lotes || []).length;
   $$('#tec-rap [data-rap]').forEach((b) => {
@@ -2919,12 +2933,179 @@ function pintarPerfisInicio() {
     const nPosts = Object.values(registro.posts).filter((x) => x.p === p.nome).length;
     const ult = p.downloads[0];
     return `<button type="button" class="perfil-hist" data-p="${esc(p.nome)}"><span class="av">${esc(p.nome[0].toUpperCase())}</span>
-      <div><b>@${esc(p.nome)}</b><small>${nPosts ? `<span class="bx">⬇ ${nPosts} baixados</span>` : 'nada baixado ainda'}${ult ? ` · último ${dataCurta(ult.em)}` : p.lidoEm ? ` · lido ${dataCurta(p.lidoEm)}` : ''}</small></div>
-      <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>`;
+      <div><b>@${esc(p.nome)}</b><small>${p.nLidos ? `${p.nLidos} lidos · ` : ''}${nPosts ? `<span class="bx">⬇ ${nPosts} baixados</span>` : 'nada baixado ainda'}${ult ? ` · último ${dataCurta(ult.em)}` : p.lidoEm ? ` · lido ${dataCurta(p.lidoEm)}` : ''}</small></div>
+      ${p.nLidos && nPosts >= p.nLidos ? '<span class="st-perfil ok">Completo ✓</span>' : p.nLidos ? `<span class="st-perfil">Faltam ${p.nLidos - nPosts} · continuar</span>` : ''}</button>`;
   }).join('');
   $$('#perfis-inicio .perfil-hist').forEach((b) => (b.onclick = () => { A.toque(); abrirArquivo(b.dataset.p, 'inicio'); }));
 }
 $('#ver-todos-perfis').addEventListener('click', () => { A.toque(); $('#btn-biblioteca').click(); setTimeout(() => { const a = $('#bloco-perfis'); a && a.scrollIntoView({ behavior: 'smooth' }); }, 300); });
+// ================= BAIXADOS: tudo deste aparelho, de todos os perfis =================
+const BX = { termo: '', perfil: '', tipo: '', ordem: 'em', sel: new Set(), limite: 200, oque: 'tudo', lista: [] };
+function linhasBaixados() {
+  const tn = semAcento(BX.termo.trim());
+  const lista = [];
+  for (const m of Object.values(memoria)) {
+    if (!m || !m.codigo || !m.em) continue;
+    if (BX.perfil && m.perfil !== BX.perfil) continue;
+    if (BX.tipo && (m.tipo === 'carrossel' ? 'carrossel' : 'video') !== BX.tipo) continue;
+    let achado = null;
+    if (tn.length >= 2) {
+      const pags = (m.paginas || []).map((p) => p.texto || '').join('\n');
+      achado = trechoCom(m.capaTexto || '', tn, 70) && { rot: 'Headline', t: trechoCom(m.capaTexto || '', tn, 70) }
+        || trechoCom(m.transcricao || '', tn, 70) && { rot: 'Fala', t: trechoCom(m.transcricao || '', tn, 70) }
+        || trechoCom(m.descricao || '', tn, 70) && { rot: 'Legenda', t: trechoCom(m.descricao || '', tn, 70) }
+        || trechoCom(pags, tn, 70) && { rot: 'Páginas', t: trechoCom(pags, tn, 70) };
+      if (!achado) continue;
+    }
+    lista.push({ m, achado });
+  }
+  const k = BX.ordem;
+  lista.sort((a, b) => k === 'desemp' ? (((b.m.desemp || {}).x || 0) - ((a.m.desemp || {}).x || 0)) : k === 'data' ? ((b.m.data || 0) - (a.m.data || 0)) : (((registro.posts[b.m.codigo] || {}).em || b.m.em) - ((registro.posts[a.m.codigo] || {}).em || a.m.em)));
+  return lista;
+}
+function abrirBaixados() {
+  const perfis = [...new Set(Object.values(memoria).map((m) => m.perfil).filter(Boolean))].sort();
+  $('#bx-perfil').innerHTML = '<option value="">Todos os perfis</option>' + perfis.map((p) => `<option value="${esc(p)}" ${p === BX.perfil ? 'selected' : ''}>@${esc(p)} (${Object.values(memoria).filter((m) => m.perfil === p).length})</option>`).join('');
+  BX.limite = 200;
+  pintarBaixados();
+  ir('baixados');
+}
+function pintarBaixados() {
+  const lista = linhasBaixados();
+  BX.lista = lista;
+  const total = Object.values(memoria).filter((m) => m && m.em).length;
+  $('#bx-sub').textContent = `${total} posts de ${new Set(Object.values(memoria).map((m) => m.perfil)).size} perfis, neste ${EH_PC ? 'computador' : 'aparelho'}`;
+  $$('#bx-tipo button').forEach((b) => b.classList.toggle('sel', b.dataset.t === BX.tipo));
+  $('#bx-ordem').value = BX.ordem;
+  $('#bx-conta').textContent = `${lista.length} post${lista.length === 1 ? '' : 's'}${BX.termo ? ` com "${BX.termo}"` : ''} · selecionar todos`;
+  $('#bx-todos').checked = lista.length > 0 && lista.every((x) => BX.sel.has(x.m.codigo));
+  const sinal = (ok, rot) => `<span class="${ok ? 'et-ok' : 'et-falta'}">${rot} ${ok ? '✓' : '–'}</span>`;
+  $('#bx-lista').innerHTML = lista.slice(0, BX.limite).map((x, i) => {
+    const m = x.m, imgs = m.imgs || [], carr = m.tipo === 'carrossel';
+    const tit = m.capaTexto || (m.descricao || '').split('\n').find((l) => l.trim()) || (carr ? 'Carrossel' : 'Vídeo');
+    const r = registro.posts[m.codigo];
+    return `<div class="bx-item ${BX.sel.has(m.codigo) ? 'sel' : ''}" data-c="${esc(m.codigo)}">
+      <button type="button" class="bx-check" aria-label="Selecionar"></button>
+      <button type="button" class="bx-corpo"><b>${esc(String(tit).replace(/\s+/g, ' ').slice(0, 110))}</b>
+        <small>@${esc(m.perfil || '?')} · ${carr ? 'carrossel' : 'vídeo'}${m.data ? ' · ' + new Date(m.data * 1000).toLocaleDateString('pt-BR') : ''}${m.desemp ? ' · ' + fmtX(m.desemp.x) : ''} · <span class="bx">⬇ ${dataCurta((r && r.em) || m.em)}</span></small>
+        ${x.achado ? `<p class="busca-trecho"><span class="busca-fonte">${x.achado.rot}</span> ${esc(x.achado.t.antes)}<mark>${esc(x.achado.t.achado)}</mark>${esc(x.achado.t.depois)}</p>` : ''}
+        <div class="et-post">${carr ? '' : sinal(!!m.transcricao, 'Fala')}${sinal(!!(m.capaTexto || (m.paginas || []).some((p) => p.texto) || imgs.some((n) => /^(capa|pag-)/.test(n))), carr ? 'Páginas' : 'Headline')}${sinal(!!m.descricao, 'Legenda')}${carr ? '' : sinal(imgs.some((n) => /^print-/.test(n)), 'Prints')}</div>
+      </button>
+      <div class="bx-det oculto"></div></div>`;
+  }).join('') || `<p class="nota" style="padding:24px 4px">${total ? 'Nada com esses filtros.' : 'Nada baixado ainda neste aparelho. Colete um perfil e baixe os posts: eles aparecem aqui, todos juntos.'}</p>`;
+  $('#bx-mais').classList.toggle('oculto', lista.length <= BX.limite);
+  $$('#bx-lista .bx-item').forEach((el) => {
+    const c = el.dataset.c;
+    $('.bx-check', el).onclick = () => { BX.sel.has(c) ? BX.sel.delete(c) : BX.sel.add(c); el.classList.toggle('sel'); A.toque(); pintarPainelBx(); };
+    $('.bx-corpo', el).onclick = () => { const d = $('.bx-det', el); if (!d.classList.contains('oculto')) { d.classList.add('oculto'); return; } d.innerHTML = detalheBaixado(memoria[c]); d.classList.remove('oculto'); ligarDetalhe(d, memoria[c]); };
+  });
+  pintarPainelBx();
+}
+function detalheBaixado(m) {
+  const link = `https://www.instagram.com/${m.tipo === 'carrossel' ? 'p' : 'reel'}/${m.codigo}/`;
+  const bloco = (rot, t) => (t ? `<div class="rotulo">${rot}</div><p class="pv-texto">${esc(t)}</p>` : '');
+  return `${bloco('Texto da capa', m.capaTexto)}${(m.paginas || []).map((p, k) => bloco('Página ' + (k + 1), p.texto)).join('')}${bloco('Legenda', m.descricao)}${bloco('Fala', m.transcricao)}
+    <div class="busca-bts"><button type="button" class="mini-bt" data-ig>Abrir no Instagram ↗</button><button type="button" class="mini-bt" data-perfil>Abrir o perfil</button></div>`;
+}
+function ligarDetalhe(d, m) {
+  $('[data-ig]', d).onclick = () => { const u = `https://www.instagram.com/${m.tipo === 'carrossel' ? 'p' : 'reel'}/${m.codigo}/`; A.abrirLink ? A.abrirLink(u) : window.open(u); };
+  $('[data-perfil]', d).onclick = () => abrirArquivo(m.perfil, 'baixados');
+}
+const BX_OQUE = { headlines: { rot: 'só as headlines', o: { headline: true, legenda: false, transcricao: false, metricas: true } }, legendas: { rot: 'headlines e legendas', o: { headline: true, legenda: true, transcricao: false, metricas: true } }, falas: { rot: 'só as falas', o: { headline: false, legenda: false, transcricao: true, metricas: true } }, tudo: { rot: 'tudo (texto)', o: { headline: true, legenda: true, transcricao: true, metricas: true } } };
+function pintarPainelBx() {
+  const n = BX.sel.size || BX.lista.length;
+  $('#bx-sel-txt').textContent = BX.sel.size ? `${BX.sel.size} selecionados` : `Todos os ${BX.lista.length} da lista`;
+  $$('#bx-oque button').forEach((b) => b.classList.toggle('sel', b.dataset.q === BX.oque));
+  const b = $('#bx-exportar');
+  b.disabled = !n;
+  b.innerHTML = `<span>Exportar ${BX_OQUE[BX.oque].rot} · ${n} posts</span>`;
+}
+async function exportarBaixados() {
+  const cods = BX.sel.size ? [...BX.sel] : BX.lista.map((x) => x.m.codigo);
+  if (!cods.length) return;
+  const cfg = BX_OQUE[BX.oque];
+  const b = $('#bx-exportar'); b.disabled = true; b.innerHTML = '<span>Montando…</span>';
+  try {
+    const porPerfil = new Map();
+    for (const c of cods) { const m = memoria[c]; if (!m) continue; if (!porPerfil.has(m.perfil)) porPerfil.set(m.perfil, []); porPerfil.get(m.perfil).push({ ...m, paginas: m.paginas ? m.paginas.map((p) => ({ ...p })) : null }); }
+    const partes = [], todos = [];
+    for (const [perfil, its] of porPerfil) {
+      if (cfg.o.transcricao) for (const v of its) { if (v.tipo !== 'carrossel') { const r = await IDB.pegar(v.codigo); if (r && r.trechos) v.trechos = r.trechos; } }
+      its.forEach((v, k) => { v.num = todos.length + k + 1; });
+      todos.push(...its);
+      partes.push(AN.mdBrutos({ perfil: { nome: perfil }, itens: its, opcoes: cfg.o, geradoEm: Date.now() }));
+    }
+    const base = `baixados-${BX.oque}-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`;
+    const md = partes.join('\n\n');
+    const arqs = [{ nome: `${base}.md`, blob: new Blob([md], { type: 'text/markdown' }) }, { nome: `${base}.csv`, blob: new Blob([AN.csvPosts(todos, cfg.o)], { type: 'text/csv' }) }];
+    if (A.salvarEm) for (const a of arqs) A.salvarEm('arquivo', a.nome, a.blob.type, await blobB64(a.blob));
+    const zip = await montarZip(arqs);
+    if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
+    else { const el = document.createElement('a'); el.href = URL.createObjectURL(zip); el.download = base + '.zip'; el.click(); }
+    aviso(`Exportado: ${todos.length} posts (${cfg.rot}) em Downloads › Transcritor › arquivo`);
+  } catch (e) { aviso('Não consegui exportar: ' + ((e && e.message) || 'erro')); }
+  finally { pintarPainelBx(); }
+}
+let bxTimer = null;
+$('#in-bx').addEventListener('input', () => { clearTimeout(bxTimer); bxTimer = setTimeout(() => { BX.termo = $('#in-bx').value; BX.limite = 200; pintarBaixados(); }, 250); });
+$('#bx-perfil').addEventListener('change', (e) => { BX.perfil = e.target.value; BX.limite = 200; pintarBaixados(); });
+$('#bx-ordem').addEventListener('change', (e) => { BX.ordem = e.target.value; pintarBaixados(); });
+$$('#bx-tipo button').forEach((b) => b.addEventListener('click', () => { BX.tipo = b.dataset.t; A.toque(); pintarBaixados(); }));
+$('#bx-todos').addEventListener('change', (e) => { BX.lista.forEach((x) => (e.target.checked ? BX.sel.add(x.m.codigo) : BX.sel.delete(x.m.codigo))); pintarBaixados(); });
+$('#bx-mais').addEventListener('click', () => { BX.limite += 300; pintarBaixados(); });
+$$('#bx-oque button').forEach((b) => b.addEventListener('click', () => { BX.oque = b.dataset.q; A.toque(); pintarPainelBx(); }));
+$('#bx-exportar').addEventListener('click', () => { A.toque(); exportarBaixados(); });
+$('#btn-baixados').addEventListener('click', () => { A.toque(); abrirBaixados(); });
+// levar o que foi baixado de um aparelho para o outro (só textos e histórico)
+$('#bx-backup').addEventListener('click', () => { A.toque(); abrirFolha('f-backup'); });
+$('#bk-exportar').addEventListener('click', async () => {
+  fecharFolhas();
+  const dados = JSON.stringify({ transcritor: 1, em: Date.now(), de: EH_PC ? 'pc' : 'celular', memoria, registro });
+  const nome = `transcritor-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const blob = new Blob([dados], { type: 'application/json' });
+  if (A.salvarEm) A.salvarEm('', nome, 'application/json', await blobB64(blob));
+  if (A.binInicio) await enviarBinario(nome, 'application/json', blob, true);
+  else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click(); }
+  aviso(`Arquivo gerado: Downloads › Transcritor › ${nome}. Abra ele no outro aparelho em Baixados › ⇄.`);
+});
+$('#bk-importar').addEventListener('click', () => $('#bk-arquivo').click());
+$('#bk-arquivo').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    if (!j || !j.transcritor || !j.memoria) throw new Error('não é um arquivo do Transcritor');
+    let novos = 0;
+    for (const [k, v] of Object.entries(j.memoria)) if (!memoria[k] || (v.em || 0) > (memoria[k].em || 0)) { if (!memoria[k]) novos++; memoria[k] = v; }
+    for (const [k, v] of Object.entries((j.registro || {}).posts || {})) if (!registro.posts[k] || (v.em || 0) > (registro.posts[k].em || 0)) registro.posts[k] = v;
+    for (const [k, p] of Object.entries((j.registro || {}).perfis || {})) {
+      const r = regPerfil(k);
+      r.titulo = r.titulo || p.titulo; r.nLidos = Math.max(r.nLidos || 0, p.nLidos || 0); r.lidoEm = Math.max(r.lidoEm || 0, p.lidoEm || 0) || undefined;
+      const ids = new Set(r.downloads.map((d) => d.id));
+      (p.downloads || []).forEach((d) => { if (!ids.has(d.id)) r.downloads.push({ ...d, outroAparelho: j.de }); });
+      r.downloads.sort((a, b) => b.em - a.em);
+    }
+    salvarMemoria(); salvarRegistro(); fecharFolhas(); abrirBaixados();
+    aviso(`Somei ${novos} posts novos vindos do ${j.de === 'pc' ? 'computador' : 'celular'}`);
+  } catch (err) { aviso('Não consegui abrir: ' + err.message); }
+});
+// abas do perfil
+$('#abas-perfil-v [data-ir-arq]').addEventListener('click', () => { if (E.perfil) { A.toque(); abrirArquivo(E.perfil.nome, 'videos'); } });
+$('#abas-perfil-v [data-ir-dl]').addEventListener('click', () => { if (E.perfil) { A.toque(); abrirHistPerfil(E.perfil.nome); } });
+$('#abas-perfil-a [data-ir-posts]').addEventListener('click', () => { A.toque(); abrirPerfilPronto(ARQ.nome); });
+$('#abas-perfil-a [data-ir-dl]').addEventListener('click', () => { A.toque(); abrirHistPerfil(ARQ.nome); });
+// atalhos do que baixar
+const PRESETS_SAIDA = { headlines: { headline: true, legenda: true, transcricao: false, prints: false, insights: false, metricas: true }, falas: { headline: false, legenda: true, transcricao: true, prints: false, insights: false, metricas: true }, tudo: { headline: true, legenda: true, transcricao: true, prints: true, insights: false, metricas: true } };
+$$('#tec-presets [data-p]').forEach((b) => b.addEventListener('click', () => { Object.assign(pref.saida, PRESETS_SAIDA[b.dataset.p]); salvarPref(); A.toque(); pintarSel(); }));
+$('#tab-ajustes').addEventListener('click', () => { A.toque(); abrirFolha('f-ajustes'); });
+// resumo das opções da coleta (ficam recolhidas, com o padrão já escolhido)
+function pintarResumoColeta() {
+  const t = { ler: 'só mostrar', tudo: 'baixar tudo', top: 'baixar o Top 20' }[pref.aoTerminar] || 'só mostrar';
+  $('#opcoes-resumo').innerHTML = `<span>${pref.qtd} posts · ao terminar: ${t}</span><i>alterar</i>`;
+}
+addEventListener('resize', () => { try { pintarAbas(telaAtual); } catch (e) {} });
+
 // ================= busca em tudo o que já foi baixado =================
 const BUSCA = { termo: '', filtro: 'tudo' };
 const semAcento = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -2976,7 +3157,7 @@ async function buscarNoArquivo(termo) {
     if (tr && el && tr.ini != null) el.textContent = `Fala ${fmtT(tr.ini)}`;
   }
 }
-$('#form-busca-arq').addEventListener('submit', (e) => { e.preventDefault(); const t = $('#in-busca-arq').value; if (t.trim()) { A.toque(); $('#in-busca-arq').blur(); buscarNoArquivo(t); } });
+if ($('#form-busca-arq')) $('#form-busca-arq').addEventListener('submit', (e) => { e.preventDefault(); const t = $('#in-busca-arq').value; if (t.trim()) { A.toque(); $('#in-busca-arq').blur(); buscarNoArquivo(t); } });
 $('#form-busca2').addEventListener('submit', (e) => { e.preventDefault(); $('#in-busca2').blur(); buscarNoArquivo($('#in-busca2').value); });
 $$('#busca-filtros button').forEach((b) => b.addEventListener('click', () => { BUSCA.filtro = b.dataset.f; A.toque(); buscarNoArquivo(BUSCA.termo); }));
 
@@ -3116,18 +3297,14 @@ function pintarBiblioteca() {
     <div class="bib-nums">
       <button type="button" data-ir="headlines"><b>${nBanco}</b><small>headlines de ${perfisBanco} perfil${perfisBanco === 1 ? '' : 's'}</small></button>
       <button type="button" data-ir="acomp"><b>${nAcomp}</b><small>perfis acompanhados</small></button>
-      <button type="button" data-ir="perfis"><b>${Object.keys(registro.perfis).length}</b><small>perfis · ${Object.keys(registro.posts).length} posts baixados</small></button>
+      <button type="button" data-ir="baixados"><b>${Object.keys(memoria).length}</b><small>posts baixados de ${Object.keys(registro.perfis).length} perfis</small></button>
     </div>
-    <div class="rotulo">Arquivo acumulado · ${nAcum} post${nAcum === 1 ? '' : 's'} transcritos</div>
-    <div class="acoes-sessao" style="margin:0">
-      <button class="secundario" type="button" id="bib-copiar" ${nAcum ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg><span>Copiar tudo</span></button>
-      <button class="secundario destaque" type="button" id="bib-enviar" ${nAcum ? '' : 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"/></svg><span>Enviar .md</span></button>
-    </div>`;
-  $('#bib-copiar').onclick = () => $('#btn-copiar-tudo').click();
-  $('#bib-enviar').onclick = () => $('#btn-enviar').click();
+    <button type="button" class="link" id="bib-ir-baixados">Ver tudo o que já foi baixado, de todos os perfis →</button>`;
+  $('#bib-ir-baixados').onclick = () => { A.toque(); abrirBaixados(); };
   $$('#bib-resumo [data-ir]').forEach((b) => (b.onclick = () => {
     A.toque();
     if (b.dataset.ir === 'headlines') return $('#btn-headlines').click();
+    if (b.dataset.ir === 'baixados') return abrirBaixados();
     const alvo = $(b.dataset.ir === 'acomp' ? '#bloco-acomp' : b.dataset.ir === 'perfis' ? '#bloco-perfis' : '#bloco-recentes');
     if (alvo && !alvo.classList.contains('oculto')) alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
@@ -4030,6 +4207,6 @@ if (EH_PC) {
   $$('.secao-titulo').forEach((el) => { if (/Arquivos do celular/.test(el.textContent)) el.textContent = 'Arquivos do computador'; });
   $$('small').forEach((el) => { if (el.textContent === 'Da galeria ou dos arquivos') el.textContent = 'Escolha vídeos ou áudios do computador'; });
 }
-pintarQtd(); pintarAjustes(); pintarPerfisInicio(); atualizarConta(); pintarRecentes(); pintarAcomp(); pintarAbas(telaAtual);
+pintarQtd(); pintarAjustes(); pintarPerfisInicio(); pintarResumoColeta(); atualizarConta(); pintarRecentes(); pintarAcomp(); pintarAbas(telaAtual);
 setTimeout(() => checarAtualizacao(false), 1500);
 restaurarSessao();

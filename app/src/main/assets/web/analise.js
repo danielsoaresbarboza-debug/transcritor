@@ -439,11 +439,11 @@
     return l.join('\n');
   }
   const celCsv = (x) => { const t = x == null ? '' : String(x); return /[",\n\r;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
-  const COL_POSTS = ['num', 'codigo', 'link', 'tipo', 'grupo', 'posicao', 'lote', 'data', 'duracao_s', 'views', 'curtidas', 'comentarios', 'compartilhamentos', 'desempenho_x', 'desempenho_base', 'mediana', 'texto_capa', 'legenda', 'transcricao'];
+  const COL_POSTS = ['num', 'perfil', 'codigo', 'link', 'tipo', 'grupo', 'posicao', 'lote', 'data', 'duracao_s', 'views', 'curtidas', 'comentarios', 'compartilhamentos', 'desempenho_x', 'desempenho_base', 'mediana', 'texto_capa', 'legenda', 'transcricao'];
   function csvPosts(itens, opc) {
     const o = Object.assign({ headline: true, legenda: true, transcricao: true }, opc || {});
     const linhas = itens.map((v, i) => [
-      v.num || i + 1, v.codigo, linkDe(v), v.tipo, v.grupo || '', v.rank || '', v.lote || '', v.data ? new Date(v.data * 1000).toISOString().slice(0, 10) : '', v.duracao ? Math.round(v.duracao) : '',
+      v.num || i + 1, v.perfil || '', v.codigo, linkDe(v), v.tipo, v.grupo || '', v.rank || '', v.lote || '', v.data ? new Date(v.data * 1000).toISOString().slice(0, 10) : '', v.duracao ? Math.round(v.duracao) : '',
       v.views ?? '', v.curtidas ?? '', v.comentarios ?? '', v.compartilhamentos ?? '', v.desemp ? v.desemp.x : '', v.desemp ? v.desemp.base : '', v.desemp ? v.desemp.mediana : '',
       o.headline ? (v.tipo === 'carrossel' ? (v.paginas || []).map((p, k) => `[p.${k + 1}] ${p.texto || ''}`).join('\n') : v.capaTexto || '') : '',
       o.legenda ? v.descricao || '' : '', o.transcricao && v.tipo !== 'carrossel' ? falaBruta(v) : '',

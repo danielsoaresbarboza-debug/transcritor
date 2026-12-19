@@ -675,3 +675,67 @@ html.mini-p .vid .feito{font-size:9px;padding:2px 5px;bottom:6px}
 .busca-fonte{display:inline-block;font-size:11px;font-weight:800;padding:2px 7px;border-radius:999px;background:var(--sup2);color:#F5A35C;margin-right:4px}
 .busca-bts{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
 @media (min-width:1100px){#busca-res{display:grid;grid-template-columns:repeat(auto-fill,minmax(460px,1fr));gap:10px}#busca-res .busca-item{margin:0}}
+
+/* ============ v1.0.145: nova estrutura (menu fixo, Baixados, perfil em abas) ============ */
+.abas .abas-logo,.abas .abas-tarefas,.abas .abas-ajustes{display:none}
+.abas button{min-width:0}
+.perfil-abas{display:flex;gap:4px;border-bottom:1px solid var(--borda);margin:0 0 14px;overflow-x:auto;scrollbar-width:none}
+.perfil-abas button{flex:none;padding:12px 14px;font-size:14px;font-weight:700;color:var(--mudo);border-bottom:2px solid transparent;margin-bottom:-1px}
+.perfil-abas button.sel{color:var(--texto);border-color:var(--a1)}
+.opcoes-coleta{margin:2px 0 12px}
+.opcoes-coleta summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px;padding:0 14px;border-radius:12px;background:var(--fundo);border:1px solid var(--borda);font-size:13.5px;color:var(--mudo);cursor:pointer}
+.opcoes-coleta summary::-webkit-details-marker{display:none}
+.opcoes-coleta summary i{font-style:normal;color:var(--a1);font-weight:700;font-size:13px}
+.opcoes-coleta[open] summary{margin-bottom:10px}
+.opcoes-coleta[open] summary i::after{content:' ▴'}
+.st-perfil{flex:none;font-size:12px;font-weight:700;padding:6px 10px;border-radius:999px;background:#2a1d14;color:#F5A35C}
+.st-perfil.ok{background:#13281f;color:#7BE3AE}
+.tec-presets{align-items:center}
+.tec-presets span{flex:none;font-size:12.5px;color:var(--mudo);font-weight:700;margin-right:2px}
+/* baixados */
+.bx-filtros{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.bx-filtros select{height:40px;border-radius:11px;background:var(--sup);border:1px solid var(--borda2);color:var(--texto);padding:0 10px;font:inherit;font-size:13.5px;max-width:100%}
+.bx-filtros .chips-filtro{margin:0}
+.bx-sel{margin:4px 0 10px}
+.bx-todos{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mudo);min-height:36px}
+.bx-todos input{width:18px;height:18px;accent-color:#E0457B}
+.bx-item{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px;padding:12px;margin-bottom:8px;border-radius:14px;background:var(--sup);border:1px solid var(--borda)}
+.bx-item.sel{border-color:var(--a1);background:#22180f}
+.bx-check{flex:none;width:24px;height:24px;margin-top:2px;border-radius:7px;border:2px solid #55545f}
+.bx-item.sel .bx-check{background:var(--grad-acao);border:0}
+.bx-corpo{flex:1;min-width:0;text-align:left}
+.bx-corpo b{display:block;font-size:14.5px;line-height:1.35}
+.bx-corpo small{display:block;font-size:12.5px;color:var(--mudo);margin-top:3px}
+.bx-corpo .bx{color:#A9CBFF;font-weight:700}
+.bx-det{flex-basis:100%;padding:4px 0 0 34px}
+.bx-painel .tec-cab{pointer-events:none}
+.bx-painel .tec-cab span{font-size:12.5px;color:var(--mudo)}
+#v-baixados .respiro{height:200px}
+/* PC: menu lateral com nomes, tarefas e ajustes; aparece em todas as telas */
+@media (min-width:1100px){
+  :root{--rail:212px}
+  .abas{padding:18px 12px;align-items:stretch;gap:4px}
+  .abas .abas-logo{display:flex;align-items:center;gap:10px;padding:4px 10px 18px;font-size:16px}
+  .abas-logo i{width:28px;height:28px;border-radius:9px;background:var(--grad-acao)}
+  .abas button{flex-direction:row!important;justify-content:flex-start;gap:12px!important;min-height:46px!important;padding:0 12px;border-radius:12px;font-size:14.5px!important;font-weight:700}
+  .abas button svg{width:20px;height:20px;flex:none}
+  .abas button.sel{background:var(--sup2)}
+  .abas .abas-tarefas{display:block;margin-top:16px;padding:0 4px}
+  .abas-tarefas .rotulo{margin:0 6px 6px}
+  .at-item{display:block!important;width:100%;text-align:left;padding:8px 8px!important;min-height:0!important;border-radius:10px}
+  .at-item b{display:block;font-size:13px}
+  .at-item small{display:block;font-size:11.5px;color:var(--mudo);font-weight:600}
+  .at-item .barra{height:5px;margin-top:5px}
+  .at-fila{display:block;font-size:11.5px;color:var(--mudo);padding:2px 8px}
+  .abas .abas-ajustes{display:flex!important;margin-top:auto}
+  #v-baixados .teclado{top:0;left:auto;right:0;bottom:0;width:340px;border-radius:0;border-top:0;border-left:1px solid var(--borda2);box-shadow:none;padding:calc(var(--topo) + 18px) 18px 18px;display:flex;flex-direction:column;background:#121217}
+  #v-baixados .teclado .tec-rap{flex-direction:column;align-items:stretch}
+  #v-baixados .teclado .tec-rap button{text-align:left;min-height:44px}
+  #v-baixados .teclado .tec-bts{margin-top:auto}
+  #v-baixados .topo,#v-baixados .rolagem{padding-right:calc(340px + 28px);padding-left:28px}
+  #v-baixados .respiro{height:40px}
+  #v-inicio .rolagem>.hero{grid-column:1/-1}
+}
+
+@media (max-width:1099px){#v-baixados .teclado{bottom:calc(var(--abas) + var(--base));border-radius:18px 18px 0 0}#v-baixados .respiro{height:260px}}
+.perfil-mini small .n-carr{font-weight:800;color:var(--texto)}

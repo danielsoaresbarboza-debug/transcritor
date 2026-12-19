@@ -42,6 +42,7 @@
         <input id="in-perfil" aria-label="Perfil do Instagram" type="text" inputmode="text" autocapitalize="none" spellcheck="false" placeholder="perfil do instagram" enterkeyhint="search">
         <button type="button" class="colar" id="btn-colar">Colar</button>
       </label>
+      <details class="opcoes-coleta" id="opcoes-coleta"><summary id="opcoes-resumo">Opções</summary>
       <div class="rotulo">Quantos posts ler?</div>
       <div class="segmentos" id="seg-qtd">
         <button type="button" data-q="50">50</button>
@@ -54,14 +55,15 @@
         <button type="button" data-v="tudo">Baixar tudo</button>
         <button type="button" data-v="top">Baixar o Top 20</button>
       </div>
+      </details>
       <button class="primario" type="submit" id="btn-buscar">
-        <span>Buscar posts</span>
+        <span>Coletar perfil</span>
         <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
       </button>
     </form>
 
     <div id="bloco-perfis-inicio" class="oculto">
-      <div class="secao-titulo">Seus perfis <button type="button" class="link" id="ver-todos-perfis">ver todos</button></div>
+      <div class="secao-titulo">Continuar de onde parou <button type="button" class="link" id="ver-todos-perfis">ver todos</button></div>
       <div id="perfis-inicio"></div>
     </div>
     <div class="secao-titulo">Arquivos do celular</div>
@@ -173,6 +175,50 @@
   </div>
 </section>
 
+<!-- ============ BAIXADOS: tudo deste aparelho, de todos os perfis ============ -->
+<section id="v-baixados" class="tela">
+  <header class="topo">
+    <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></span><div><b>Baixados</b><small id="bx-sub">Tudo o que já foi baixado neste aparelho</small></div></div>
+    <button class="icone" type="button" id="bx-backup" aria-label="Levar para outro aparelho"><svg viewBox="0 0 24 24"><path d="M7 17l-4-4 4-4M3 13h12M17 7l4 4-4 4M21 11H9"/></svg></button>
+  </header>
+  <div class="rolagem">
+    <form class="campo busca-arq" id="form-bx" role="search" onsubmit="return false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="in-bx" type="search" placeholder="Procurar em falas, legendas e headlines" enterkeyhint="search" aria-label="Procurar">
+    </form>
+    <div class="bx-filtros">
+      <select id="bx-perfil" aria-label="Perfil"><option value="">Todos os perfis</option></select>
+      <div class="chips-filtro" id="bx-tipo" role="group" aria-label="Tipo"><button type="button" data-t="">Tudo</button><button type="button" data-t="video">Vídeos</button><button type="button" data-t="carrossel">Carrosséis</button></div>
+      <select id="bx-ordem" aria-label="Ordem"><option value="em">Baixados por último</option><option value="desemp">Melhor desempenho</option><option value="data">Publicação mais recente</option></select>
+    </div>
+    <div class="bx-sel"><label class="bx-todos"><input type="checkbox" id="bx-todos"> <span id="bx-conta"></span></label></div>
+    <div id="bx-lista"></div>
+    <button type="button" class="secundario carregar oculto" id="bx-mais"><span>Mostrar mais</span></button>
+    <div class="respiro"></div>
+  </div>
+  <footer class="teclado bx-painel" id="bx-painel">
+    <div class="tec-cab"><b id="bx-sel-txt">Exportar</b><span>sem baixar de novo: sai na hora</span></div>
+    <div class="tec-rap" id="bx-oque">
+      <button type="button" data-q="headlines">Só headlines</button>
+      <button type="button" data-q="legendas">Headlines + legendas</button>
+      <button type="button" data-q="falas">Só falas</button>
+      <button type="button" data-q="tudo">Tudo (texto)</button>
+    </div>
+    <div class="tec-bts"><button class="primario" type="button" id="bx-exportar"></button></div>
+  </footer>
+</section>
+
+<div class="folha" id="f-backup">
+  <div class="alca"></div>
+  <h2>Levar para outro aparelho</h2>
+  <p>O que foi baixado fica guardado em cada aparelho. Para ver no celular o que fez no PC (ou o contrário), gere o arquivo num e abra no outro. Vão os textos, números e o histórico; as imagens continuam nas pastas de Downloads.</p>
+  <div class="lista-acoes">
+    <button type="button" class="acao-linha" id="bk-exportar"><b>Gerar arquivo deste aparelho</b><small>transcritor-backup.json (Downloads › Transcritor)</small></button>
+    <button type="button" class="acao-linha" id="bk-importar"><b>Abrir arquivo do outro aparelho</b><small>soma ao que já está aqui, sem apagar nada</small></button>
+  </div>
+  <input type="file" id="bk-arquivo" accept=".json,application/json" hidden>
+</div>
+
 <!-- ============ BUSCA NO ARQUIVO ============ -->
 <section id="v-busca" class="tela">
   <header class="topo">
@@ -202,6 +248,7 @@
     <span class="icone-vazio"></span>
   </header>
   <div class="rolagem">
+    <div class="perfil-abas" id="abas-perfil-a"><button type="button" data-ir-posts>Posts</button><button type="button" class="sel">O que já baixei</button><button type="button" data-ir-dl>Downloads</button></div>
     <div class="cartao arq-resumo" id="arq-resumo"></div>
     <div class="chips-filtro" id="arq-filtros" role="group" aria-label="Filtrar">
       <button type="button" data-f="todos">Todos</button>
@@ -221,14 +268,10 @@
 <!-- ============ BIBLIOTECA ============ -->
 <section id="v-biblioteca" class="tela">
   <header class="topo">
-    <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5a1 1 0 0 1 1-1h4v16H5a1 1 0 0 1-1-1zM9 4h4v16H9zM14 5.5l3.8-1 3.2 14.5-3.8 1z"/></svg></span><div><b>Biblioteca</b><small>O que você já coletou e acompanha</small></div></div>
+    <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5a1 1 0 0 1 1-1h4v16H5a1 1 0 0 1-1-1zM9 4h4v16H9zM14 5.5l3.8-1 3.2 14.5-3.8 1z"/></svg></span><div><b>Perfis</b><small>Cada perfil lido, o que já baixou e o que falta</small></div></div>
     <span class="icone-vazio"></span>
   </header>
   <div class="rolagem">
-    <form class="campo busca-arq" id="form-busca-arq" role="search">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-      <input id="in-busca-arq" type="search" placeholder="Buscar em todas as falas, legendas e headlines" enterkeyhint="search" aria-label="Buscar no arquivo">
-    </form>
     <div class="cartao" id="bib-resumo"></div>
     <div id="bloco-perfis" class="recentes oculto">
       <div class="secao-titulo" id="perfis-tit">Perfis</div>
@@ -239,7 +282,7 @@
       <div id="lista-acomp"></div>
     </div>
     <div id="bloco-recentes" class="recentes oculto">
-      <div class="secao-titulo">Sessões recentes</div>
+      <div class="secao-titulo">Downloads recentes</div>
       <div id="lista-recentes"></div>
     </div>
     <p class="vazio-bib oculto" id="bib-vazio">Nada por aqui ainda. Busque um perfil na aba <b>Início</b>, colete headlines ou acompanhe perfis para eles aparecerem aqui.</p>
@@ -248,10 +291,14 @@
 </section>
 
 <nav class="abas" id="abas" aria-label="Seções do app">
-  <button type="button" data-aba="inicio" id="tab-inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Início</span></button>
-  <button type="button" data-aba="descobrir" id="btn-descobrir"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg><span>Descobrir</span></button>
+  <div class="abas-logo"><i></i><b>Transcritor</b></div>
+  <button type="button" data-aba="inicio" id="tab-inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Coletar</span></button>
+  <button type="button" data-aba="baixados" id="btn-baixados"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Baixados</span></button>
+  <button type="button" data-aba="biblioteca" id="btn-biblioteca"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Perfis</span></button>
   <button type="button" data-aba="headlines" id="btn-headlines"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 10h10M5 15h14M5 20h8"/></svg><span>Headlines</span></button>
-  <button type="button" data-aba="biblioteca" id="btn-biblioteca"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5a1 1 0 0 1 1-1h4v16H5a1 1 0 0 1-1-1zM9 4h4v16H9zM14 5.5l3.8-1 3.2 14.5-3.8 1z"/></svg><span>Biblioteca</span></button>
+  <button type="button" data-aba="descobrir" id="btn-descobrir"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg><span>Descobrir</span></button>
+  <div class="abas-tarefas" id="abas-tarefas"></div>
+  <button type="button" class="abas-ajustes" id="tab-ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Ajustes</span></button>
 </nav>
 
 <section id="v-extrator" class="tela">
@@ -285,6 +332,7 @@
   </header>
   <div class="rolagem">
     <div id="aviso-videos"></div>
+    <div class="perfil-abas" id="abas-perfil-v"><button type="button" class="sel">Posts</button><button type="button" data-ir-arq>O que já baixei</button><button type="button" data-ir-dl>Downloads</button></div>
     <div class="ficha oculto" id="ficha"></div>
     <div class="lotes" id="lotes" role="group" aria-label="Lotes de posts"></div>
     <div class="segmentos visao" id="seg-visao" role="group" aria-label="Como mostrar">
@@ -315,6 +363,11 @@
         <button type="button" data-rap="abaixo">Só 📉 Abaixo</button>
         <button type="button" data-rap="semjá">Tirar já baixados</button>
         <button type="button" data-rap="limpar">Limpar</button>
+      </div>
+      <div class="tec-rap tec-presets" id="tec-presets"><span>O que baixar:</span>
+        <button type="button" data-p="headlines">Só headlines</button>
+        <button type="button" data-p="falas">Só falas</button>
+        <button type="button" data-p="tudo">Tudo</button>
       </div>
       <div class="tec-ops" id="tec-ops">
         <button type="button" data-op="headline"><i></i><span>Headline<small>texto da capa</small></span></button>
@@ -353,7 +406,7 @@
     <div id="lista-res"></div>
     <div class="respiro"></div>
   </div>
-  <footer class="rodape duplo">
+  <footer class="rodape duplo oculto">
     <button class="secundario" id="btn-copiar-tudo" type="button"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg><span>Copiar</span></button>
     <button class="primario" id="btn-enviar" type="button"><svg viewBox="0 0 24 24"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"/></svg><span>Enviar .md</span></button>
   </footer>
