@@ -253,7 +253,8 @@
   const csvCel = (v) => {
     if (v == null) return '';
     const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
-    return /[",\n\r;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    const g = /^[=+\-@]/.test(s) ? "'" + s : s;
+    return /[",\n\r;]/.test(g) ? '"' + g.replace(/"/g, '""') + '"' : g;
   };
   const COLUNAS = ['ordem', 'codigo', 'perfil', 'link', 'tipo', 'publicado', 'coletado_em', 'headline_raw', 'headline_clean', 'headline_status', 'headline_fonte', 'headline_confianca', 'headline_motivo', 'texto_secundario', 'legenda_status', 'legenda', 'views', 'curtidas', 'comentarios', 'compartilhamentos', 'desempenho_x', 'desempenho_base', 'desempenho_mediana', 'desempenho_n', 'capa_status', 'capa_origem', 'capa_arquivo', 'categorias', 'avisos'];
   function linhaCsv(r, i) {
@@ -262,9 +263,9 @@
       (r.secundario || []).map((s) => `[${s.tipo}] ${s.texto}`).join(' | '), r.legenda && r.legenda.status, r.legenda && r.legenda.texto,
       m.views, m.curtidas, m.comentarios, m.compartilhamentos, d.x, d.base, d.mediana, d.n,
       r.capa && r.capa.status, r.capa && r.capa.origem, r.capa && r.capa.arquivo,
-      r.categorias ? r.categorias.lista.join(' ') : '', (r.avisos || []).join(' | ')].map(csvCel).join(',');
+      r.categorias ? r.categorias.lista.join(' ') : '', (r.avisos || []).join(' | ')].map(csvCel).join(';');
   }
-  function csvDe(regs) { return '﻿' + COLUNAS.join(',') + '\n' + regs.map(linhaCsv).join('\n') + '\n'; }
+  function csvDe(regs) { return '﻿' + COLUNAS.join(';') + '\n' + regs.map(linhaCsv).join('\n') + '\n'; }
 
   function mdResumo(regs, q, opc) {
     const o = opc || {};
@@ -344,7 +345,7 @@
       fecha();
     }
     const CTA_TRECHO = /\b(segura\w*|clica|clique|toca|toque)\b[^.!?]*?\b(assist\w*|aqui)\b(\s+(em|no)\s+2x\.?)?|\b(pra|para)\b(\s+\S{1,2})?\s+assi\w*(\s+em\s+2x\.?)?|\b(click|tap)\s+here\b(\s+to\s+watch)?|\blink na bio\b|\blink in bio\b/gi;
-    return runs.map((r) => r.replace(CTA_TRECHO, ' ').replace(/^[\s\-–—:.]+|[\s\-–—:]+$/g, '').replace(/^(([^\d\s]{1,2})\s+){2,}/, '').replace(/^(e|a|o)\s+(?=\d)/i, '').trim()).filter((r) => r.split(/\s+/).length >= 2).join(' ').replace(/\s+/g, ' ').trim();
+    return runs.map((r) => r.replace(CTA_TRECHO, ' ').replace(/^[\s\-–—:.]+|[\s\-–—:]+$/g, '').replace(/^(([^\d\s]{1,2})\s+){2,}/, '').replace(/^(e|a|o)\s+(?=\d)/i, '').trim()).filter((r) => r.split(/\s+/).filter((w) => /\p{L}{3,}/u.test(w)).length >= 2).join(' ').replace(/\s+/g, ' ').trim();
   }
 
   // ---------- 6. lotes: classificação dentro de cada grupamento de posts ----------
@@ -474,17 +475,26 @@
     });
     return l.join('\n');
   }
-  const celCsv = (x) => { const t = x == null ? '' : String(x); return /[",\n\r;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
-  const COL_POSTS = ['num', 'perfil', 'headline', 'codigo', 'link', 'tipo', 'grupo', 'posicao', 'lote', 'data', 'duracao_s', 'views', 'curtidas', 'comentarios', 'compartilhamentos', 'desempenho_x', 'desempenho_base', 'mediana', 'texto_capa', 'legenda', 'transcricao'];
+  const celCsv = (x) => { let t = x == null ? '' : String(x); if (/^[=+\-@]/.test(t)) t = "'" + t; return /[",\n\r;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const COL_POSTS = ['num', 'perfil', 'headline', 'codigo', 'link', 'tipo', 'grupo', 'posicao', 'lote', 'data', 'duracao_s', 'views', 'curtidas', 'comentarios', 'compartilhamentos', 'desempenho_x', 'desempenho_base', 'mediana', 'legenda', 'transcricao', 'texto_capa_ocr_bruto'];
   function csvPosts(itens, opc) {
     const o = Object.assign({ headline: true, legenda: true, transcricao: true }, opc || {});
     const linhas = itens.map((v, i) => [
       v.num || i + 1, v.perfil || '', o.headline ? (v.headline || headlineLimpa(v.tipo === 'carrossel' ? ((v.paginas || [])[0] || {}).texto : v.capaTexto)) : '', v.codigo, linkDe(v), v.tipo, v.grupo || '', v.rank || '', v.lote || '', v.data ? new Date(v.data * 1000).toISOString().slice(0, 10) : '', v.duracao ? Math.round(v.duracao) : '',
       v.views ?? '', v.curtidas ?? '', v.comentarios ?? '', v.compartilhamentos ?? '', v.desemp ? v.desemp.x : '', v.desemp ? v.desemp.base : '', v.desemp ? v.desemp.mediana : '',
-      o.headline ? (v.tipo === 'carrossel' ? (v.paginas || []).map((p, k) => `[p.${k + 1}] ${p.texto || ''}`).join('\n') : v.capaTexto || '') : '',
       o.legenda ? v.descricao || '' : '', o.transcricao && v.tipo !== 'carrossel' ? falaBruta(v) : '',
-    ].map(celCsv).join(','));
-    return '\uFEFF' + COL_POSTS.join(',') + '\n' + linhas.join('\n') + '\n';
+      o.headline ? (v.tipo === 'carrossel' ? (v.paginas || []).map((p, k) => `[p.${k + 1}] ${p.texto || ''}`).join('\n') : v.capaTexto || '') : '',
+    ].map(celCsv).join(';'));
+    return '\uFEFF' + COL_POSTS.join(';') + '\n' + linhas.join('\n') + '\n';
+  }
+
+  function txtHeadlines(itens) {
+    const l = ['HEADLINES — uma por linha (nº · perfil · views · desempenho · headline)', 'Sem headline legível = a capa não tem frase que o OCR conseguiu ler; o texto bruto fica no arquivo .md.', ''];
+    itens.forEach((v, i) => {
+      const h = v.headline || headlineLimpa(v.tipo === 'carrossel' ? ((v.paginas || [])[0] || {}).texto : v.capaTexto);
+      l.push(`#${v.num || i + 1} · @${v.perfil || ''} · ${v.views != null ? v.views + ' views' : 's/ views'}${v.desemp && v.desemp.x != null ? ' · ' + v.desemp.x + 'x' : ''} · ${h || '(sem headline legível)'}`);
+    });
+    return '\uFEFF' + l.join('\r\n') + '\r\n';
   }
 
   // ---------- 8. relatório da IA (camada separada; cita os posts pelo número) ----------
@@ -548,7 +558,7 @@ Formato: {"traducoes":[{"n":1,"pt":"..."}],"modelos":[{"nome":"...","descricao":
     return l.join('\n');
   }
 
-  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo, headlineLimpa, GRUPOS, ORDEM_GRUPOS, agruparLote, dividirLotes, mdBrutos, csvPosts, pedidoRelatorio, mdRelatorio, cru };
+  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo, headlineLimpa, GRUPOS, ORDEM_GRUPOS, agruparLote, dividirLotes, mdBrutos, csvPosts, txtHeadlines, pedidoRelatorio, mdRelatorio, cru };
   if (typeof module !== 'undefined' && module.exports) module.exports = AN;
   raiz.AN = AN;
 })(typeof window !== 'undefined' ? window : globalThis);

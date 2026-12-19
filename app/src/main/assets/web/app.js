@@ -3041,6 +3041,7 @@ async function exportarBaixados() {
     const base = `baixados-${BX.oque}-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`;
     const md = partes.join('\n\n');
     const arqs = [{ nome: `${base}.md`, blob: new Blob([md], { type: 'text/markdown' }) }, { nome: `${base}.csv`, blob: new Blob([AN.csvPosts(todos, cfg.o)], { type: 'text/csv' }) }];
+    if (cfg.o.headline) arqs.unshift({ nome: `${base}-lista.txt`, blob: new Blob([AN.txtHeadlines(todos)], { type: 'text/plain' }) });
     if (A.salvarEm) for (const a of arqs) A.salvarEm('arquivo', a.nome, a.blob.type, await blobB64(a.blob));
     const zip = await montarZip(arqs);
     if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
