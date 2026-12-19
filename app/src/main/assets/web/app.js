@@ -95,7 +95,9 @@ function lembrar(v, perfil) {
     audio: v.audio || undefined, coautores: v.coautores || undefined, desemp: v.desemp || undefined,
     prints: v.prints && v.prints.length ? v.prints : undefined, cortesN: v.cortes ? v.cortes.length : undefined, cortesMin: v.cortesMin ?? undefined,
     falaInicio: falaInicial(v) || undefined, pulouFala: v.pulouFala || undefined,
+    ap: (memoria[v.codigo] && memoria[v.codigo].ap) || (EH_PC ? 'PC' : 'celular'),
   };
+  if (typeof nvMarcar === 'function') nvMarcar(perfil);
   const chaves = Object.keys(memoria);
   if (chaves.length > 8000) chaves.sort((a, b) => memoria[a].em - memoria[b].em).slice(0, chaves.length - 8000).forEach((k) => delete memoria[k]);
   salvarMemoria();
@@ -215,6 +217,7 @@ function pintarAjustes() {
   $$('[data-grupo="texto"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.texto));
   $$('[data-grupo="largura"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.largura));
   try { pintarResumoColeta(); } catch (e) {}
+  if (typeof pintarNuvem === 'function') pintarNuvem();
   ['aoTerminar', 'mini', 'enxuto', 'printsModo'].forEach((g) => $$(`[data-grupo="${g}"] button`).forEach((b) => b.classList.toggle('sel', b.dataset.v === pref[g])));
   $('#chk-texto').checked = !!pref.lerTexto;
   $('#chk-turbo').checked = !!pref.turbo;
@@ -3688,6 +3691,8 @@ async function rodar(s) {
   s.fim = null; s.cancelar = false; s.inicio = s.inicio || Date.now();
   atualizarRodando();
   A.manterTelaLigada(true);
+  // o que outro aparelho já baixou vem do Drive antes (não baixa de novo)
+  if (typeof nvAntesDeBaixar === 'function' && typeof nvTem === 'function' && nvTem()) { if (E.sessao === s) $('#pp-sub').textContent = 'Procurando no Drive o que já foi baixado…'; await nvAntesDeBaixar(s); }
   if (E.sessao === s) $('#pp-sub').textContent = turboLigado() ? 'Modo turbo ⚡' : (modeloPronto ? '' : 'Ligando o motor de transcrição…');
   const saida = s.saida || { transcricao: true, prints: !!pref.prints, headline: true };
   s.nPrints = s.saida ? (saida.prints ? (pref.prints || 3) : 0) : pref.prints;

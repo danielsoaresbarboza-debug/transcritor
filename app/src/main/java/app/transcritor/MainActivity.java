@@ -1,6 +1,14 @@
 package app.transcritor;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.Scope;
+import com.google.android.gms.tasks.Tasks;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
@@ -563,6 +571,18 @@ public class MainActivity extends Activity {
             else receberArquivos(us, true);
             return;
         }
+        if (requestCode == PEDIR_GOOGLE) {
+            String tk = null, erro = "login cancelado";
+            try {
+                if (resultCode == RESULT_OK && data != null) {
+                    AuthorizationResult r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data);
+                    tk = r.getAccessToken();
+                }
+            } catch (Exception e) { erro = String.valueOf(e.getMessage()); }
+            if (tk != null) { gAcesso = tk; gExpira = System.currentTimeMillis() + 50 * 60 * 1000L; gPrefs().edit().putBoolean("conectado", true).apply(); }
+            js("window.googleResposta && window.googleResposta(" + gPedidoId + "," + (tk != null) + "," + JSONObject.quote(tk != null ? "" : erro) + ")");
+            return;
+        }
         if (requestCode == 7) carregarIg();
         if (requestCode == 7) js("window.aoEntrar && window.aoEntrar(" + logado() + ")");
     }
@@ -572,9 +592,119 @@ public class MainActivity extends Activity {
         return c != null && c.contains("sessionid=");
     }
 
+    // ---------- Google Drive (só a permissão drive.file) ----------
+    static final int PEDIR_GOOGLE = 41;
+    volatile String gAcesso = null;
+    volatile long gExpira = 0;
+    int gPedidoId = 0;
+    SharedPreferences gPrefs() { return getSharedPreferences("google", MODE_PRIVATE); }
+    AuthorizationRequest gReq() {
+        return AuthorizationRequest.builder().setRequestedScopes(java.util.Arrays.asList(new Scope("https://www.googleapis.com/auth/drive.file"))).build();
+    }
+    /** Token de acesso sem mostrar nada (fora da thread principal). Null se precisar entrar de novo. */
+    String gTokenSilencioso(boolean forcar) {
+        if (!forcar && gAcesso != null && System.currentTimeMillis() < gExpira) return gAcesso;
+        if (!gPrefs().getBoolean("conectado", false)) return null;
+        try {
+            AuthorizationResult r = Tasks.await(Identity.getAuthorizationClient(this).authorize(gReq()), 30, java.util.concurrent.TimeUnit.SECONDS);
+            if (r.hasResolution() || r.getAccessToken() == null) return null;
+            gAcesso = r.getAccessToken();
+            gExpira = System.currentTimeMillis() + 50 * 60 * 1000L;
+            return gAcesso;
+        } catch (Exception e) { return null; }
+    }
+
     // ---------- ponte com a página ----------
 
     class Ponte {
+        @JavascriptInterface
+        public String googleEstado() {
+            boolean c = gPrefs().getBoolean("conectado", false);
+            return "{\"configurado\":true,\"conectado\":" + c + ",\"pc\":false}";
+        }
+
+        @JavascriptInterface
+        public void googleEntrar(int id) {
+            gPedidoId = id;
+            runOnUiThread(() -> Identity.getAuthorizationClient(MainActivity.this).authorize(gReq())
+                .addOnSuccessListener(r -> {
+                    if (r.hasResolution()) {
+                        try { startIntentSenderForResult(r.getPendingIntent().getIntentSender(), PEDIR_GOOGLE, null, 0, 0, 0, null); }
+                        catch (Exception e) { js("window.googleResposta && window.googleResposta(" + id + ",false," + JSONObject.quote(String.valueOf(e.getMessage())) + ")"); }
+                    } else {
+                        gAcesso = r.getAccessToken(); gExpira = System.currentTimeMillis() + 50 * 60 * 1000L;
+                        gPrefs().edit().putBoolean("conectado", true).apply();
+                        js("window.googleResposta && window.googleResposta(" + id + ",true,'')");
+                    }
+                })
+                .addOnFailureListener(e -> js("window.googleResposta && window.googleResposta(" + id + ",false," + JSONObject.quote(String.valueOf(e.getMessage())) + ")")));
+        }
+
+        @JavascriptInterface
+        public void googleSair() {
+            gAcesso = null; gExpira = 0;
+            gPrefs().edit().putBoolean("conectado", false).apply();
+        }
+
+        @JavascriptInterface
+        public boolean wifi() {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+                return nc != null && (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+            } catch (Exception e) { return false; }
+        }
+
+        /** Pedido às APIs do Drive e do Sheets. O token é colocado aqui; corpo e resposta em base64. */
+        @JavascriptInterface
+        public void gapi(int id, String metodo, String url, String cabecalhosJson, String corpoB64) {
+            new Thread(() -> {
+                int status = 0;
+                byte[] resp = new byte[0];
+                try {
+                    if (url == null || !(url.startsWith("https://www.googleapis.com/") || url.startsWith("https://sheets.googleapis.com/")))
+                        throw new Exception("endereço não permitido");
+                    for (int tent = 0; tent < 2; tent++) {
+                        String tk = gTokenSilencioso(tent > 0);
+                        if (tk == null) { status = 401; resp = "{\"error\":\"precisa entrar\"}".getBytes(StandardCharsets.UTF_8); break; }
+                        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                        c.setConnectTimeout(20000);
+                        c.setReadTimeout(180000);
+                        String m = metodo == null ? "GET" : metodo;
+                        if ("PATCH".equals(m)) { c.setRequestMethod("POST"); c.setRequestProperty("X-HTTP-Method-Override", "PATCH"); }
+                        else c.setRequestMethod(m);
+                        c.setRequestProperty("Authorization", "Bearer " + tk);
+                        try {
+                            JSONObject h = new JSONObject(cabecalhosJson == null || cabecalhosJson.isEmpty() ? "{}" : cabecalhosJson);
+                            java.util.Iterator<String> it = h.keys();
+                            while (it.hasNext()) { String k = it.next(); c.setRequestProperty(k, h.getString(k)); }
+                        } catch (Exception ignored) {
+                        }
+                        if (corpoB64 != null && !corpoB64.isEmpty() && !"GET".equals(m) && !"DELETE".equals(m)) {
+                            byte[] corpo = android.util.Base64.decode(corpoB64, android.util.Base64.NO_WRAP);
+                            c.setDoOutput(true);
+                            c.setFixedLengthStreamingMode(corpo.length);
+                            try (OutputStream out = c.getOutputStream()) { out.write(corpo); }
+                        }
+                        status = c.getResponseCode();
+                        InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                        ByteArrayOutputStream b = new ByteArrayOutputStream();
+                        if (in != null) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+                            in.close();
+                        }
+                        resp = b.toByteArray();
+                        if (status != 401) break;
+                    }
+                } catch (Exception e) {
+                    resp = String.valueOf(e.getMessage()).getBytes(StandardCharsets.UTF_8);
+                }
+                js("window.gapiResposta && window.gapiResposta(" + id + "," + status + "," + JSONObject.quote(android.util.Base64.encodeToString(resp, android.util.Base64.NO_WRAP)) + ")");
+            }).start();
+        }
+
         @JavascriptInterface
         public boolean logado() {
             return MainActivity.logado();

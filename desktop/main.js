@@ -188,6 +188,9 @@ fetch(${JSON.stringify('/' + caminho)},{headers:h,credentials:'include'}).then(f
 
 // ---------- ponte do app (o que no Android é a classe Ponte) ----------
 const sinc = {
+  googleEstado: () => { const c = gLer(); return JSON.stringify({ configurado: !!c.id, conectado: !!c.refresh, pc: true }); },
+  googleConfig: (id, segredo) => { const c = gLer(); gGravar({ ...c, id: String(id || '').trim(), segredo: String(segredo || '').trim(), refresh: c.id === String(id || '').trim() ? c.refresh : undefined }); return true; },
+  wifi: () => true,
   logado: () => logadoCache,
   colar: () => clipboard.readText() || '',
   versao: () => app.getVersion(),
@@ -223,6 +226,99 @@ async function leitor() {
 async function groqHttp(url, init) {
   try { const r = await net.fetch(url, init); return { status: r.status, corpo: await r.text() }; }
   catch (e) { return { status: 0, corpo: String(e && e.message) }; }
+}
+
+
+// ---------- Google Drive (login no navegador, só a permissão drive.file) ----------
+// O ID e a chave do cliente vêm do próprio Daniel (Ajustes) e ficam guardados criptografados neste PC.
+const G_ARQ = () => path.join(app.getPath('userData'), 'google.bin');
+const G_ESCOPO = 'https://www.googleapis.com/auth/drive.file';
+let gCache = null, gAcesso = null, gExpira = 0;
+function gLer() {
+  if (gCache) return gCache;
+  try {
+    const { safeStorage } = require('electron');
+    const b = fs.readFileSync(G_ARQ());
+    gCache = JSON.parse(safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(b) : b.toString('utf8'));
+  } catch (e) { gCache = {}; }
+  return gCache;
+}
+function gGravar(o) {
+  gCache = o;
+  try {
+    const { safeStorage } = require('electron');
+    const t = JSON.stringify(o);
+    fs.writeFileSync(G_ARQ(), safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(t) : Buffer.from(t, 'utf8'));
+  } catch (e) { log('erro', 'google gravar', String(e)); }
+}
+async function gToken(forcar) {
+  const c = gLer();
+  if (!c.refresh || !c.id) return null;
+  if (!forcar && gAcesso && Date.now() < gExpira - 60000) return gAcesso;
+  const r = await net.fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: c.id, client_secret: c.segredo || '', refresh_token: c.refresh, grant_type: 'refresh_token' }).toString() });
+  const j = await r.json().catch(() => ({}));
+  if (!j.access_token) { if (j.error === 'invalid_grant') gGravar({ id: c.id, segredo: c.segredo }); return null; }
+  gAcesso = j.access_token; gExpira = Date.now() + (j.expires_in || 3600) * 1000;
+  return gAcesso;
+}
+function gEntrar(id) {
+  const c = gLer();
+  const responder = (ok, msg) => jsApp(`window.googleResposta && window.googleResposta(${+id},${ok ? 'true' : 'false'},${q(msg || '')})`);
+  if (!c.id) { responder(false, 'Preencha o ID e a chave do cliente primeiro'); return; }
+  const crypto = require('crypto');
+  const verificador = crypto.randomBytes(48).toString('base64url');
+  const desafio = crypto.createHash('sha256').update(verificador).digest('base64url');
+  const estado = crypto.randomBytes(12).toString('hex');
+  const http = require('http');
+  let terminou = false;
+  const srv = http.createServer(async (req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname !== '/') { res.writeHead(404); res.end(); return; }
+    const codigo = u.searchParams.get('code');
+    const ok = codigo && u.searchParams.get('state') === estado;
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<html><body style="font-family:sans-serif;padding:40px;background:#111;color:#eee"><h2>${ok ? 'Pronto! Pode voltar ao Transcritor.' : 'Não deu certo. Volte ao Transcritor e tente de novo.'}</h2></body></html>`);
+    terminou = true; srv.close();
+    if (!ok) { responder(false, u.searchParams.get('error') || 'login cancelado'); return; }
+    try {
+      const porta = srv.__porta;
+      const r = await net.fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ code: codigo, client_id: c.id, client_secret: c.segredo || '', redirect_uri: `http://127.0.0.1:${porta}`, grant_type: 'authorization_code', code_verifier: verificador }).toString() });
+      const j = await r.json().catch(() => ({}));
+      if (!j.refresh_token) { responder(false, j.error_description || j.error || 'o Google não devolveu a autorização'); return; }
+      gAcesso = j.access_token; gExpira = Date.now() + (j.expires_in || 3600) * 1000;
+      gGravar({ ...c, refresh: j.refresh_token });
+      responder(true, '');
+      try { janela.show(); janela.focus(); } catch (e) {}
+    } catch (e) { responder(false, String(e && e.message)); }
+  });
+  srv.listen(0, '127.0.0.1', () => {
+    srv.__porta = srv.address().port;
+    const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    Object.entries({ client_id: c.id, redirect_uri: `http://127.0.0.1:${srv.__porta}`, response_type: 'code', scope: G_ESCOPO, access_type: 'offline', prompt: 'consent', code_challenge: desafio, code_challenge_method: 'S256', state: estado })
+      .forEach(([k, v]) => u.searchParams.set(k, v));
+    shell.openExternal(u.toString());
+  });
+  setTimeout(() => { if (!terminou) { try { srv.close(); } catch (e) {} responder(false, 'tempo esgotado (5 min)'); } }, 300000);
+}
+const G_HOSTS = /^https:\/\/(www\.googleapis\.com|sheets\.googleapis\.com)\//;
+async function gPedido(id, metodo, url, cab, corpoB64) {
+  let status = 0, saida = Buffer.from('');
+  try {
+    if (!G_HOSTS.test(url)) throw new Error('endereço não permitido');
+    let h = {}; try { h = JSON.parse(cab || '{}'); } catch (e) {}
+    for (let tent = 0; tent < 2; tent++) {
+      const tk = await gToken(tent > 0);
+      if (!tk) { status = 401; saida = Buffer.from('{"error":"precisa entrar"}'); break; }
+      const init = { method: metodo || 'GET', headers: { ...h, Authorization: 'Bearer ' + tk } };
+      if (corpoB64 && !/^(GET|DELETE)$/.test(init.method)) init.body = Buffer.from(corpoB64, 'base64');
+      const r = await net.fetch(url, init);
+      status = r.status; saida = Buffer.from(await r.arrayBuffer());
+      if (status !== 401) break;
+    }
+  } catch (e) { saida = Buffer.from(String(e && e.message)); }
+  jsApp(`window.gapiResposta && window.gapiResposta(${+id},${status},${q(saida.toString('base64'))})`);
 }
 
 const assinc = {
@@ -269,6 +365,9 @@ const assinc = {
     const r = await groqHttp('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + chave }, body: fd });
     jsApp(`window.groqResposta && window.groqResposta(${+id},${r.status},${q(r.corpo)})`);
   },
+  googleEntrar: (id) => gEntrar(id),
+  googleSair: () => { const c = gLer(); gAcesso = null; gGravar({ id: c.id, segredo: c.segredo }); },
+  gapi: (id, metodo, url, cab, corpoB64) => gPedido(id, metodo, url, cab, corpoB64),
   groqChat: async (id, corpo, chave) => {
     const r = await groqHttp('https://api.groq.com/openai/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + chave, 'Content-Type': 'application/json' }, body: corpo });
     jsApp(`window.groqResposta && window.groqResposta(${+id},${r.status},${q(r.corpo)})`);

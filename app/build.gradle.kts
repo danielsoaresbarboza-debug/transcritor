@@ -48,6 +48,8 @@ dependencies {
     implementation("androidx.core:core:1.13.1")
     // leitura do texto das imagens, no próprio celular (modelo embutido, funciona sem internet)
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // login do Google só com a permissão drive.file (sincronizar com o Drive)
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
     // alinha as versões do Kotlin trazidas pelas bibliotecas (evita classes duplicadas)
     implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))
 }

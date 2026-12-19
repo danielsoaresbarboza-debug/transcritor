@@ -179,6 +179,7 @@
 <section id="v-baixados" class="tela">
   <header class="topo">
     <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></span><div><b>Baixados</b><small id="bx-sub">Tudo o que já foi baixado neste aparelho</small></div></div>
+    <button class="chip-nuvem oculto" type="button" id="bx-nuvem">☁ Drive</button>
     <button class="icone" type="button" id="bx-backup" aria-label="Levar para outro aparelho"><svg viewBox="0 0 24 24"><path d="M7 17l-4-4 4-4M3 13h12M17 7l4 4-4 4M21 11H9"/></svg></button>
   </header>
   <div class="rolagem">
@@ -217,6 +218,20 @@
     <button type="button" class="acao-linha" id="bk-importar"><b>Abrir arquivo do outro aparelho</b><small>soma ao que já está aqui, sem apagar nada</small></button>
   </div>
   <input type="file" id="bk-arquivo" accept=".json,application/json" hidden>
+</div>
+
+<div class="folha" id="f-nuvem-guia">
+  <div class="alca"></div>
+  <h2>Configurar o Google Drive</h2>
+  <p>Uma vez só, no computador, em <b>console.cloud.google.com</b>, com a sua conta Google:</p>
+  <ol class="guia-passos">
+    <li>Crie um projeto chamado <b>Transcritor</b>.</li>
+    <li>Em <b>APIs e serviços › Biblioteca</b>, ative a <b>Google Drive API</b> e a <b>Google Sheets API</b>.</li>
+    <li>Em <b>Tela de consentimento OAuth</b> (ou "Google Auth Platform"): tipo <b>Externo</b>, nome Transcritor, seu e-mail. Em Acesso a dados, adicione o escopo <b>…/auth/drive.file</b>. Em Público-alvo, clique em <b>Publicar app</b> (senão o login vence a cada 7 dias).</li>
+    <li>Em <b>Clientes › Criar cliente</b>, tipo <b>Android</b>: pacote <b>app.transcritor</b> e SHA-1 <b class="sel-texto">1E:4D:D4:D3:35:99:A7:63:59:3A:2D:D5:05:43:95:ED:63:AF:3D:A3</b>. Nada para copiar de volta.</li>
+    <li>Crie outro cliente, tipo <b>App para computador</b>. Copie o <b>ID do cliente</b> e a <b>chave secreta</b> e cole em Ajustes › Google Drive, no PC.</li>
+    <li>Toque em <b>Entrar com Google</b> em cada aparelho. Se aparecer "o Google não verificou este app", toque em Avançado › Acessar Transcritor (o app é seu).</li>
+  </ol>
 </div>
 
 <!-- ============ BUSCA NO ARQUIVO ============ -->
@@ -476,6 +491,28 @@
     </div>
     <button type="button" class="link" id="btn-criar-chave">Criar chave grátis no Groq →</button>
   </div>
+  <div class="rotulo">Google Drive</div>
+  <p class="nota-descobrir" style="margin:0 2px 8px">Tudo o que for baixado (no celular, no tablet ou no PC) sobe para a pasta <b>Transcritor</b> do seu Drive, com a planilha <b>Transcritor — Baixados</b>. Antes de baixar um perfil, o app pega do Drive o que já foi feito em outro aparelho. O app só enxerga os arquivos que ele mesmo criou.</p>
+  <div class="nv-caixa">
+    <p id="nv-status" class="nv-status"></p>
+    <div id="nv-pc" class="oculto">
+      <div class="campo" style="height:52px;margin-bottom:8px"><input id="in-g-id" type="text" autocomplete="off" spellcheck="false" placeholder="ID do cliente (…apps.googleusercontent.com)"></div>
+      <div class="campo" style="height:52px;margin-bottom:8px"><input id="in-g-seg" type="password" autocomplete="off" spellcheck="false" placeholder="Chave secreta do cliente (GOCSPX-…)"></div>
+    </div>
+    <div class="linha-chave nv-botoes">
+      <button type="button" class="secundario" id="btn-nv-entrar"><span>Entrar com Google</span></button>
+      <button type="button" class="secundario oculto" id="btn-nv-sinc"><span>Sincronizar agora</span></button>
+      <button type="button" class="secundario oculto" id="btn-nv-planilha"><span>Abrir planilha</span></button>
+      <button type="button" class="link oculto" id="btn-nv-sair">Desconectar</button>
+    </div>
+  </div>
+  <div class="rotulo-sub">Imagens (capas, prints, páginas)</div>
+  <div class="segmentos" data-grupo="nuvemImgs">
+    <button type="button" data-v="wifi">Só no Wi-Fi</button>
+    <button type="button" data-v="sempre">Sempre</button>
+    <button type="button" data-v="nunca">Nunca</button>
+  </div>
+  <button type="button" class="link" id="btn-nv-guia">Como configurar o Google (uma vez só) →</button>
   <div class="rotulo">Gemini (Google)</div>
   <p class="nota-descobrir" style="margin:0 2px 8px">Opcional e grátis. Usado no Descobrir, no relatório da IA e, se ligado abaixo, para transcrever quando o Groq bate o limite (ou sem o Groq).</p>
   <label class="interruptor" style="margin-bottom:8px">
@@ -570,5 +607,6 @@
 <script src="webm-muxer.js"></script>
 <script src="analise.js"></script>
 <script src="app.js"></script>
+<script src="nuvem.js"></script>
 </body>
 </html>

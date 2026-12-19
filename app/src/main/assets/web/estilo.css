@@ -739,3 +739,16 @@ html.mini-p .vid .feito{font-size:9px;padding:2px 5px;bottom:6px}
 
 @media (max-width:1099px){#v-baixados .teclado{bottom:calc(var(--abas) + var(--base));border-radius:18px 18px 0 0}#v-baixados .respiro{height:260px}}
 .perfil-mini small .n-carr{font-weight:800;color:var(--texto)}
+
+/* ---------- v1.0.148: Google Drive ---------- */
+.nv-caixa{background:var(--cartao,rgba(255,255,255,.04));border-radius:14px;padding:12px;margin-bottom:10px}
+.nv-status{margin:0 0 10px;font-size:13px;line-height:1.5;color:var(--fraco)}
+.nv-status b{color:var(--texto,#fff)}
+.nv-msg{color:#8ab4ff}
+.nv-erro{color:#ff8a8a}
+.nv-botoes{flex-wrap:wrap;gap:8px}
+.rotulo-sub{font-size:12px;color:var(--fraco);margin:6px 2px 6px}
+.chip-nuvem{margin-left:auto;border:0;border-radius:999px;padding:6px 12px;font:inherit;font-size:12px;background:rgba(138,180,255,.14);color:#8ab4ff;cursor:pointer;white-space:nowrap}
+.guia-passos{padding-left:20px;margin:8px 0 0;font-size:14px;line-height:1.55}
+.guia-passos li{margin-bottom:8px}
+.sel-texto{user-select:all;-webkit-user-select:all;word-break:break-all}
