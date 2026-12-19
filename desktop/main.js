@@ -332,7 +332,18 @@ const assinc = {
   },
   ocr: async (id, b64) => {
     let texto = '';
-    try { const w = await leitor(); const r = await w.recognize(Buffer.from(b64, 'base64')); texto = (r && r.data && r.data.text) || ''; } catch (e) {}
+    // no Tesseract, palavras com pouca confiança costumam ser ruído do fundo do vídeo: ficam de fora
+    try {
+      const w = await leitor();
+      const r = await w.recognize(Buffer.from(b64, 'base64'), {}, { text: true, blocks: true });
+      const linhas = [];
+      for (const b of (r && r.data && r.data.blocks) || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+        const pal = (l.words || []).filter((x) => (x.confidence ?? 100) >= 55 && String(x.text || '').trim());
+        const t = pal.map((x) => x.text).join(' ').trim();
+        if (t && pal.length && (pal.reduce((a, x) => a + (x.confidence || 0), 0) / pal.length) >= 60) linhas.push(t);
+      }
+      texto = linhas.length ? linhas.join('\n') : ((r && r.data && r.data.text) || '');
+    } catch (e) {}
     jsApp(`window.aoOcr && window.aoOcr(${+id},${q(texto.trim())})`);
   },
 };

@@ -52,3 +52,10 @@ test('relatório da IA nunca some com um post, mesmo se a IA esquecer', () => {
   assert.ok(md.includes('#3') && md.includes('#4'));
   assert.ok(md.includes('Interpretação gerada por IA'));
 });
+test('headline legível: tira o lixo do OCR e as chamadas, mantém a frase', () => {
+  assert.equal(AN.headlineLimpa('A= = SS. —4 E? To . ai + { XxX je É J wr l clica = = Re assist] Descobri uma regra ESTRANHA - para ser respeitado'), 'Descobri uma regra ESTRANHA - para ser respeitado');
+  assert.equal(AN.headlineLimpa('LN À l — \\ D / l À = segurapress assistir em 2x. e 15 hábitos CHIQUES e NADA = ÓBVIOS'), '15 hábitos CHIQUES e NADA ÓBVIOS');
+  assert.equal(AN.headlineLimpa('HOW TO STOP\nOVERTHINKING\nclick here to watch'), 'HOW TO STOP OVERTHINKING');
+  assert.equal(AN.headlineLimpa('O Neymar não\né mais o mesmo'), 'O Neymar não é mais o mesmo');
+  assert.equal(AN.headlineLimpa("E / ' / 4 WN by 4 E. E l [ é - l EO Clica aqui pra À assi"), '');
+});

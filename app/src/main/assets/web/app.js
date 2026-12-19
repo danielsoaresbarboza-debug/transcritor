@@ -88,7 +88,7 @@ function lembrar(v, perfil) {
     codigo: v.codigo, perfil, descricao: v.descricao || '', transcricao: v.transcricao || '',
     data: v.data || null, duracao: v.duracao || null, views: v.views || null, em: Date.now(),
     arquivo: nomeArq(v) || undefined,
-    tipo: v.tipo || undefined, capaTexto: v.capaTexto || undefined, nPaginas: v.nPaginas || undefined,
+    tipo: v.tipo || undefined, capaTexto: v.capaTexto || undefined, headline: v.headline || AN.headlineLimpa(v.tipo === 'carrossel' ? ((v.paginas || [])[0] || {}).texto : v.capaTexto) || undefined, nPaginas: v.nPaginas || undefined,
     paginas: v.tipo === 'carrossel' ? (v.paginas || []).map((p) => ({ texto: p.texto || '' })) : undefined,
     imgs: v.imgs && v.imgs.length ? v.imgs : undefined,
     curtidas: v.curtidas ?? undefined, comentarios: v.comentarios ?? undefined, compartilhamentos: v.compartilhamentos ?? undefined,
@@ -1067,7 +1067,7 @@ function abrirPrevia(codigo) {
   if (!v) return;
   const g = v.grupo && AN.GRUPOS[v.grupo] ? AN.GRUPOS[v.grupo].rotulo : '';
   const m = memoria[v.codigo] || {};
-  const head = v.capaTexto || m.capaTexto || '';
+  const head = hlDe({ ...m, ...v, capaTexto: v.capaTexto || m.capaTexto }) || '';
   const nums = [v.views != null ? `<span><b>${fmtNum(v.views) || 0}</b> views</span>` : '', v.curtidas != null ? `<span><b>${fmtNum(v.curtidas) || 0}</b> curtidas</span>` : '', v.comentarios != null ? `<span><b>${fmtNum(v.comentarios) || 0}</b> coment.</span>` : '', v.compartilhamentos != null ? `<span><b>${fmtNum(v.compartilhamentos) || 0}</b> compart.</span>` : ''].filter(Boolean).join('');
   const marcado = E.sel.has(v.codigo);
   $('#previa').innerHTML = `<div class="pv-topo">${v.thumb ? `<img src="${cdn(v.thumb)}" alt="" onerror="this.remove()">` : ''}<div>
@@ -1722,6 +1722,7 @@ async function midiaDoVideo(v, blob, nPrints) {
   if (capa) {
     arquivos.push({ nome: 'capa.' + extDe(capa), blob: capa });
     if (!v.capaTexto) v.capaTexto = await lerTexto(capa);
+  v.headline = AN.headlineLimpa(v.capaTexto);
   }
   if (blob && nPrints) {
     try {
@@ -2940,6 +2941,8 @@ function pintarPerfisInicio() {
 }
 $('#ver-todos-perfis').addEventListener('click', () => { A.toque(); $('#btn-biblioteca').click(); setTimeout(() => { const a = $('#bloco-perfis'); a && a.scrollIntoView({ behavior: 'smooth' }); }, 300); });
 // ================= BAIXADOS: tudo deste aparelho, de todos os perfis =================
+// headline legível (o texto bruto do OCR continua guardado em capaTexto)
+const hlDe = (m) => (m && (m.headline || AN.headlineLimpa(m.tipo === 'carrossel' ? ((m.paginas || [])[0] || {}).texto : m.capaTexto))) || '';
 const BX = { termo: '', perfil: '', tipo: '', ordem: 'em', sel: new Set(), limite: 200, oque: 'tudo', lista: [] };
 function linhasBaixados() {
   const tn = semAcento(BX.termo.trim());
@@ -2982,7 +2985,7 @@ function pintarBaixados() {
   const sinal = (ok, rot) => `<span class="${ok ? 'et-ok' : 'et-falta'}">${rot} ${ok ? '✓' : '–'}</span>`;
   $('#bx-lista').innerHTML = lista.slice(0, BX.limite).map((x, i) => {
     const m = x.m, imgs = m.imgs || [], carr = m.tipo === 'carrossel';
-    const tit = m.capaTexto || (m.descricao || '').split('\n').find((l) => l.trim()) || (carr ? 'Carrossel' : 'Vídeo');
+    const tit = hlDe(m) || (m.descricao || '').split('\n').find((l) => l.trim()) || (carr ? 'Carrossel' : 'Vídeo');
     const r = registro.posts[m.codigo];
     return `<div class="bx-item ${BX.sel.has(m.codigo) ? 'sel' : ''}" data-c="${esc(m.codigo)}">
       <button type="button" class="bx-check" aria-label="Selecionar"></button>
@@ -3004,7 +3007,7 @@ function pintarBaixados() {
 function detalheBaixado(m) {
   const link = `https://www.instagram.com/${m.tipo === 'carrossel' ? 'p' : 'reel'}/${m.codigo}/`;
   const bloco = (rot, t) => (t ? `<div class="rotulo">${rot}</div><p class="pv-texto">${esc(t)}</p>` : '');
-  return `${bloco('Texto da capa', m.capaTexto)}${(m.paginas || []).map((p, k) => bloco('Página ' + (k + 1), p.texto)).join('')}${bloco('Legenda', m.descricao)}${bloco('Fala', m.transcricao)}
+  return `${bloco('Headline', hlDe(m))}${bloco('Texto da capa (OCR bruto)', m.capaTexto)}${(m.paginas || []).map((p, k) => bloco('Página ' + (k + 1), p.texto)).join('')}${bloco('Legenda', m.descricao)}${bloco('Fala', m.transcricao)}
     <div class="busca-bts"><button type="button" class="mini-bt" data-ig>Abrir no Instagram ↗</button><button type="button" class="mini-bt" data-perfil>Abrir o perfil</button></div>`;
 }
 function ligarDetalhe(d, m) {
@@ -3213,7 +3216,7 @@ function pintarArquivo() {
   const sinal = (e, rot) => (e === 'na' ? '' : `<span class="et-${e === 'ok' ? 'ok' : e === 'semfala' ? 'ok' : 'falta'}">${rot} ${e === 'ok' ? '✓' : e === 'semfala' ? '∅' : '✕'}</span>`);
   $('#arq-lista').innerHTML = lista.map((v) => {
     const e = est.get(v.codigo);
-    const tit = (memoria[v.codigo] && memoria[v.codigo].capaTexto) || (v.descricao || '').split('\n').find((x) => x.trim()) || (v.tipo === 'carrossel' ? 'Carrossel' : 'Vídeo');
+    const tit = hlDe(memoria[v.codigo]) || (v.descricao || '').split('\n').find((x) => x.trim()) || (v.tipo === 'carrossel' ? 'Carrossel' : 'Vídeo');
     const g = v.grupo && v.grupo !== 'normal' && AN.GRUPOS[v.grupo] ? AN.GRUPOS[v.grupo].rotulo.split(' ')[0] : '';
     return `<button type="button" class="arq-post ${e.completo ? 'completo' : ''} ${ARQ.sel.has(v.codigo) ? 'sel' : ''}" data-c="${esc(v.codigo)}">
       <span class="arq-thumb">${v.thumb ? `<img loading="lazy" src="${cdn(v.thumb)}" alt="" onerror="this.remove()">` : ''}</span>

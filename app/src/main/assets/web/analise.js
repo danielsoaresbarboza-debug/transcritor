@@ -313,6 +313,40 @@
   }
 
 
+  // ---------- 5b. headline legível a partir do texto bruto do OCR ----------
+  // O OCR do fundo do vídeo gera lixo ("E / ' / 4 WN by"). Fica só a maior sequência de palavras de verdade;
+  // chamadas tipo "clica aqui pra assistir" saem. O texto bruto continua guardado à parte (texto da capa).
+  const CURTAS = new Set(['a', 'e', 'o', 'é', 'à', 'ó', 'y', 'i', 'u', 'de', 'da', 'do', 'em', 'no', 'na', 'os', 'as', 'um', 'se', 'eu', 'tu', 'ou', 'me', 'te', 'já', 'só', 'é', 'pra', 'por', 'que', 'não', 'com', 'mas', 'sem', 'to', 'of', 'in', 'on', 'is', 'it', 'my', 'we', 'he', 'no', 'or', 'be', 'do', 'up', 'so', 'at', 'an', 'if', 'us', 'el', 'la', 'lo', 'en', 'es', 'un', 'tu', 'mi']);
+  const ehPalavra = (t) => {
+    const w = t.replace(/^[“"'(«]+|[”"')»:;,.!?…]+$/g, '');
+    if (!w) return false;
+    if (/^\d+([.,]\d+)?(x|%|k|mil)?$/i.test(w)) return true;
+    if (!/^[A-Za-zÀ-ÿ'’-]+$/.test(w)) return false;
+    const n = w.toLowerCase();
+    if (n.length <= 2) return CURTAS.has(n);
+    if (!/[aeiouyáéíóúâêôãõàü]/i.test(n)) return false;
+    if (/^(.)\1+$/.test(n)) return false;
+    const mai = (w.match(/[A-ZÀ-Ý]/g) || []).length;
+    return !(mai > 1 && mai < w.length && /[a-zà-ÿ]/.test(w) && !/^[A-ZÀ-Ý][a-zà-ÿ'’-]+$/.test(w));
+  };
+  function headlineLimpa(raw) {
+    if (!raw) return '';
+    const linhas = [String(raw).replace(/\s*\n+\s*/g, ' ').trim()].filter(Boolean);
+    const runs = [];
+    for (const l of linhas) {
+      let atual = [];
+      const fecha = () => { const pal = atual.filter((t) => ehPalavra(t)); if (pal.length >= 2 && pal.filter((t) => t.replace(/[^A-Za-zÀ-ÿ]/g, '').length >= 3).length >= 2) runs.push(atual.join(' ')); atual = []; };
+      for (const t of l.split(/\s+/)) {
+        if (ehPalavra(t)) atual.push(t);
+        else if (/^[-–—:=|]$/.test(t) && atual.length) { if (/^[-–—:]$/.test(t)) atual.push(t); }
+        else fecha();
+      }
+      fecha();
+    }
+    const CTA_TRECHO = /\b(segura\w*|clica|clique|toca|toque)\b[^.!?]*?\b(assist\w*|aqui)\b(\s+(em|no)\s+2x\.?)?|\b(pra|para)\b(\s+\S{1,2})?\s+assi\w*(\s+em\s+2x\.?)?|\b(click|tap)\s+here\b(\s+to\s+watch)?|\blink na bio\b|\blink in bio\b/gi;
+    return runs.map((r) => r.replace(CTA_TRECHO, ' ').replace(/^[\s\-–—:.]+|[\s\-–—:]+$/g, '').replace(/^(([^\d\s]{1,2})\s+){2,}/, '').replace(/^(e|a|o)\s+(?=\d)/i, '').trim()).filter((r) => r.split(/\s+/).length >= 2).join(' ').replace(/\s+/g, ' ').trim();
+  }
+
   // ---------- 6. lotes: classificação dentro de cada grupamento de posts ----------
   // grupos: top (20 melhores), fora (≥2× fora do top), normal, abaixo (≤0,5×),
   // recente (menos de N dias: ainda crescendo, fora do ranking), sem (sem métrica)
@@ -425,7 +459,9 @@
           pags.forEach((pg, k) => { l.push(`#### Página ${k + 1}`, pg.texto ? cru(pg.texto) : '(sem texto lido nesta página)'); });
           l.push('');
         } else {
-          l.push('### Texto da capa (OCR, completo)', v.capaTexto ? cru(v.capaTexto) : (v.capaColetada === false ? '(capa não coletada)' : '(nenhum texto lido na capa)'), '');
+          const hl = v.headline || headlineLimpa(v.capaTexto);
+          l.push(`### Headline: ${hl || '(não identificada)'}`, '');
+          l.push('Texto da capa (OCR bruto, completo):', v.capaTexto ? cru(v.capaTexto) : (v.capaColetada === false ? '(capa não coletada)' : '(nenhum texto lido na capa)'), '');
         }
       }
       if (o.legenda) l.push('### Legenda (integral)', v.descricao ? cru(v.descricao) : '(post sem legenda)', '');
@@ -439,11 +475,11 @@
     return l.join('\n');
   }
   const celCsv = (x) => { const t = x == null ? '' : String(x); return /[",\n\r;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
-  const COL_POSTS = ['num', 'perfil', 'codigo', 'link', 'tipo', 'grupo', 'posicao', 'lote', 'data', 'duracao_s', 'views', 'curtidas', 'comentarios', 'compartilhamentos', 'desempenho_x', 'desempenho_base', 'mediana', 'texto_capa', 'legenda', 'transcricao'];
+  const COL_POSTS = ['num', 'perfil', 'headline', 'codigo', 'link', 'tipo', 'grupo', 'posicao', 'lote', 'data', 'duracao_s', 'views', 'curtidas', 'comentarios', 'compartilhamentos', 'desempenho_x', 'desempenho_base', 'mediana', 'texto_capa', 'legenda', 'transcricao'];
   function csvPosts(itens, opc) {
     const o = Object.assign({ headline: true, legenda: true, transcricao: true }, opc || {});
     const linhas = itens.map((v, i) => [
-      v.num || i + 1, v.perfil || '', v.codigo, linkDe(v), v.tipo, v.grupo || '', v.rank || '', v.lote || '', v.data ? new Date(v.data * 1000).toISOString().slice(0, 10) : '', v.duracao ? Math.round(v.duracao) : '',
+      v.num || i + 1, v.perfil || '', o.headline ? (v.headline || headlineLimpa(v.tipo === 'carrossel' ? ((v.paginas || [])[0] || {}).texto : v.capaTexto)) : '', v.codigo, linkDe(v), v.tipo, v.grupo || '', v.rank || '', v.lote || '', v.data ? new Date(v.data * 1000).toISOString().slice(0, 10) : '', v.duracao ? Math.round(v.duracao) : '',
       v.views ?? '', v.curtidas ?? '', v.comentarios ?? '', v.compartilhamentos ?? '', v.desemp ? v.desemp.x : '', v.desemp ? v.desemp.base : '', v.desemp ? v.desemp.mediana : '',
       o.headline ? (v.tipo === 'carrossel' ? (v.paginas || []).map((p, k) => `[p.${k + 1}] ${p.texto || ''}`).join('\n') : v.capaTexto || '') : '',
       o.legenda ? v.descricao || '' : '', o.transcricao && v.tipo !== 'carrossel' ? falaBruta(v) : '',
@@ -512,7 +548,7 @@ Formato: {"traducoes":[{"n":1,"pt":"..."}],"modelos":[{"nome":"...","descricao":
     return l.join('\n');
   }
 
-  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo, GRUPOS, ORDEM_GRUPOS, agruparLote, dividirLotes, mdBrutos, csvPosts, pedidoRelatorio, mdRelatorio, cru };
+  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo, headlineLimpa, GRUPOS, ORDEM_GRUPOS, agruparLote, dividirLotes, mdBrutos, csvPosts, pedidoRelatorio, mdRelatorio, cru };
   if (typeof module !== 'undefined' && module.exports) module.exports = AN;
   raiz.AN = AN;
 })(typeof window !== 'undefined' ? window : globalThis);
