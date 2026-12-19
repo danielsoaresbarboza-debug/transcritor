@@ -173,6 +173,30 @@
   </div>
 </section>
 
+<!-- ============ ARQUIVO DO PERFIL ============ -->
+<section id="v-arquivo" class="tela">
+  <header class="topo">
+    <button class="icone" type="button" data-voltar aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="perfil-mini"><span class="av av-arq"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5a1 1 0 0 1 1-1h4v16H5a1 1 0 0 1-1-1zM9 4h4v16H9zM14 5.5l3.8-1 3.2 14.5-3.8 1z"/></svg></span><div id="arq-cab"></div></div>
+    <span class="icone-vazio"></span>
+  </header>
+  <div class="rolagem">
+    <div class="cartao arq-resumo" id="arq-resumo"></div>
+    <div class="chips-filtro" id="arq-filtros" role="group" aria-label="Filtrar">
+      <button type="button" data-f="todos">Todos</button>
+      <button type="button" data-f="falta">Faltando</button>
+      <button type="button" data-f="completos">Completos</button>
+      <button type="button" data-f="nunca">Nunca baixados</button>
+    </div>
+    <div id="arq-lista"></div>
+    <div class="respiro"></div>
+  </div>
+  <footer class="rodape arq-rodape">
+    <button type="button" class="secundario oculto" id="btn-arq-limpar">Limpar</button>
+    <button class="primario" id="btn-arq-continuar" type="button"></button>
+  </footer>
+</section>
+
 <!-- ============ BIBLIOTECA ============ -->
 <section id="v-biblioteca" class="tela">
   <header class="topo">
