@@ -50,7 +50,8 @@ async function carregar(qualidade, gpu) {
     }
     postMessage({ tipo: 'carregando' });
     let device = 'wasm';
-    if (gpu && self.navigator && self.navigator.gpu) {
+    // GPU desativada: exigia baixar outro modelo de ~209 MB; o modelo que vem no app roda no processador
+    if (false && gpu && self.navigator && self.navigator.gpu) {
       try {
         const a = await self.navigator.gpu.requestAdapter();
         if (a) device = 'webgpu';
