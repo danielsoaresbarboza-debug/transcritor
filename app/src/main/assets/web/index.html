@@ -173,6 +173,27 @@
   </div>
 </section>
 
+<!-- ============ BUSCA NO ARQUIVO ============ -->
+<section id="v-busca" class="tela">
+  <header class="topo">
+    <button class="icone" data-voltar type="button" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <form class="campo busca-arq busca-topo" id="form-busca2" role="search">
+      <input id="in-busca2" type="search" placeholder="Buscar em tudo o que você baixou" enterkeyhint="search" aria-label="Buscar">
+    </form>
+  </header>
+  <div class="rolagem">
+    <div class="chips-filtro" id="busca-filtros" role="group" aria-label="Onde procurar">
+      <button type="button" data-f="tudo">Tudo</button>
+      <button type="button" data-f="fala">Falas</button>
+      <button type="button" data-f="legenda">Legendas</button>
+      <button type="button" data-f="capa">Headlines</button>
+    </div>
+    <p class="nota" id="busca-info"></p>
+    <div id="busca-res"></div>
+    <div class="respiro"></div>
+  </div>
+</section>
+
 <!-- ============ ARQUIVO DO PERFIL ============ -->
 <section id="v-arquivo" class="tela">
   <header class="topo">
@@ -204,6 +225,10 @@
     <span class="icone-vazio"></span>
   </header>
   <div class="rolagem">
+    <form class="campo busca-arq" id="form-busca-arq" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="in-busca-arq" type="search" placeholder="Buscar em todas as falas, legendas e headlines" enterkeyhint="search" aria-label="Buscar no arquivo">
+    </form>
     <div class="cartao" id="bib-resumo"></div>
     <div id="bloco-perfis" class="recentes oculto">
       <div class="secao-titulo" id="perfis-tit">Perfis</div>
@@ -377,6 +402,11 @@
     <button type="button" data-v="5">5 prints</button>
     <button type="button" data-v="-1">A cada corte</button>
   </div>
+  <div class="segmentos" data-grupo="printsModo" aria-label="Como tirar os prints" style="margin-top:8px">
+    <button type="button" data-v="rapido">Rápidos (pontos fixos)</button>
+    <button type="button" data-v="cenas">Por cena (mais lento)</button>
+  </div>
+  <p class="nota-descobrir">Rápidos: pega os quadros direto no começo, meio e fim, sem varrer o vídeo. Por cena: procura os cortes (conta cortes por minuto), umas 5 a 10 vezes mais lento.</p>
   <label class="interruptor">
     <span><b>Ler o texto das imagens</b><small>Pega o texto escrito na capa e em cada página do carrossel. Funciona sem internet.</small></span>
     <input type="checkbox" id="chk-texto"><i></i>

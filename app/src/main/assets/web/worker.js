@@ -6,6 +6,11 @@ env.allowLocalModels = true;
 env.localModelPath = new URL('./modelos/', self.location.href).href;
 env.allowRemoteModels = true;
 env.useBrowserCache = true;
+// usa mais núcleos do processador quando o navegador permite (no PC o app roda isolado e libera os threads)
+try {
+  const nucleos = (self.navigator && self.navigator.hardwareConcurrency) || 4;
+  if (self.crossOriginIsolated && env.backends && env.backends.onnx && env.backends.onnx.wasm) env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(6, nucleos - 1));
+} catch (e) {}
 
 const MODELOS = {
   rapida: 'onnx-community/whisper-base',

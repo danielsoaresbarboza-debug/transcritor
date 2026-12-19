@@ -16,7 +16,7 @@ const cdn = (u) => (u ? '/cdn?u=' + encodeURIComponent(u) : '');
 // ---------- preferências ----------
 function ler(k, padrao) { try { const v = localStorage.getItem(k); return v == null ? padrao : JSON.parse(v); } catch (e) { return padrao; } }
 function gravar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
-const pref = Object.assign({ gemTransc: true, texto: 'n', largura: 'a', enxuto: 'n', aoTerminar: 'ler', mini: 'm', fichaAberta: false, visao: 'ranking', tecAberto: false, gemini: '', qtd: 200, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
+const pref = Object.assign({ printsModo: 'rapido', gemTransc: true, texto: 'n', largura: 'a', enxuto: 'n', aoTerminar: 'ler', mini: 'm', fichaAberta: false, visao: 'ranking', tecAberto: false, gemini: '', qtd: 200, qualidade: 'rapida', idioma: 'pt', gpu: false, limite: 30, turbo: false, chave: '', prints: 3, lerTexto: true }, ler('pref', {}));
 if (!pref.qtd || pref.qtd < 50) pref.qtd = 200;
 pref.saida = Object.assign({ headline: true, legenda: true, transcricao: true, prints: false, insights: false, metricas: true }, pref.saida || {});
 if ((pref.migModelo || 0) < 2) { pref.migModelo = 2; pref.qualidade = 'rapida'; pref.gpu = false; try { localStorage.setItem('pref', JSON.stringify(pref)); } catch (e) {} }
@@ -159,6 +159,7 @@ window.voltar = () => {
   if (telaAtual === 'resultado') { if (!E.rodando) esquecerSessao(); ir(E.sessao && E.sessao.doHistorico ? 'inicio' : (E.videos.length ? 'videos' : 'inicio')); return true; }
   if (telaAtual === 'videos' && E.voltarPara === 'descobrir') { E.voltarPara = ''; ir('descobrir'); return true; }
   if (telaAtual === 'arquivo') { ir(E.voltarArquivo || 'biblioteca'); return true; }
+  if (telaAtual === 'busca') { ir('biblioteca'); return true; }
   if (telaAtual === 'videos' || telaAtual === 'extrator' || telaAtual === 'descobrir' || telaAtual === 'headlines' || telaAtual === 'biblioteca') { ir('inicio'); return true; }
   return false;
 };
@@ -207,7 +208,7 @@ function pintarAjustes() {
   $$('[data-grupo="prints"] button').forEach((b) => b.classList.toggle('sel', +b.dataset.v === pref.prints));
   $$('[data-grupo="texto"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.texto));
   $$('[data-grupo="largura"] button').forEach((b) => b.classList.toggle('sel', b.dataset.v === pref.largura));
-  ['aoTerminar', 'mini', 'enxuto'].forEach((g) => $$(`[data-grupo="${g}"] button`).forEach((b) => b.classList.toggle('sel', b.dataset.v === pref[g])));
+  ['aoTerminar', 'mini', 'enxuto', 'printsModo'].forEach((g) => $$(`[data-grupo="${g}"] button`).forEach((b) => b.classList.toggle('sel', b.dataset.v === pref[g])));
   $('#chk-texto').checked = !!pref.lerTexto;
   $('#chk-turbo').checked = !!pref.turbo;
   $('#in-chave').value = pref.chave || '';
@@ -1655,7 +1656,9 @@ async function quadrosDoVideo(blob, modo, duracao) {
     const passo = Math.max(0.4, d / 150);
     const difs = [];
     let ant = null;
-    for (let t = 0.05; t < d - 0.1; t += passo) {
+    const rapido = pref.printsModo !== 'cenas';
+    if (rapido && modo === -1) modo = 5;
+    for (let t = 0.05; !rapido && t < d - 0.1; t += passo) {
       if (E.cancelar) break;
       try { await ir(t); } catch (e) { continue; }
       cx.drawImage(vid, 0, 0, W, H);
@@ -1667,8 +1670,8 @@ async function quadrosDoVideo(blob, modo, duracao) {
     }
     const med = mediana(difs.map((x) => x.v)) || 0;
     const limiar = Math.max(22, med * 3.5);
-    const cortes = [];
-    difs.forEach((x) => { if (x.v >= limiar && (!cortes.length || x.t - cortes[cortes.length - 1] > passo * 1.5)) cortes.push(Math.round(x.t * 10) / 10); });
+    const cortes = rapido ? null : [];
+    if (!rapido) difs.forEach((x) => { if (x.v >= limiar && (!cortes.length || x.t - cortes[cortes.length - 1] > passo * 1.5)) cortes.push(Math.round(x.t * 10) / 10); });
     // 2) prints: a cada corte (até 8) ou em posições fixas
     let marcas;
     if (modo === -1) {
@@ -2922,6 +2925,61 @@ function pintarPerfisInicio() {
   $$('#perfis-inicio .perfil-hist').forEach((b) => (b.onclick = () => { A.toque(); abrirArquivo(b.dataset.p, 'inicio'); }));
 }
 $('#ver-todos-perfis').addEventListener('click', () => { A.toque(); $('#btn-biblioteca').click(); setTimeout(() => { const a = $('#bloco-perfis'); a && a.scrollIntoView({ behavior: 'smooth' }); }, 300); });
+// ================= busca em tudo o que já foi baixado =================
+const BUSCA = { termo: '', filtro: 'tudo' };
+const semAcento = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function trechoCom(texto, termoN, raio) {
+  const n = semAcento(texto), i = n.indexOf(termoN);
+  if (i < 0) return null;
+  const a = Math.max(0, i - raio), b = Math.min(texto.length, i + termoN.length + raio);
+  return { antes: (a > 0 ? '…' : '') + texto.slice(a, i), achado: texto.slice(i, i + termoN.length), depois: texto.slice(i + termoN.length, b) + (b < texto.length ? '…' : '') };
+}
+async function buscarNoArquivo(termo) {
+  BUSCA.termo = termo.trim();
+  $('#in-busca2').value = BUSCA.termo;
+  $$('#busca-filtros button').forEach((b) => b.classList.toggle('sel', b.dataset.f === BUSCA.filtro));
+  ir('busca');
+  const tn = semAcento(BUSCA.termo);
+  if (tn.length < 2) { $('#busca-res').innerHTML = ''; $('#busca-info').textContent = 'Digite pelo menos 2 letras.'; return; }
+  const achados = [];
+  for (const m of Object.values(memoria)) {
+    const fontes = [];
+    if (BUSCA.filtro === 'tudo' || BUSCA.filtro === 'fala') { const t = trechoCom(m.transcricao || '', tn, 90); if (t) fontes.push({ tipo: 'fala', rot: 'Fala', t }); }
+    if (BUSCA.filtro === 'tudo' || BUSCA.filtro === 'legenda') { const t = trechoCom(m.descricao || '', tn, 90); if (t) fontes.push({ tipo: 'legenda', rot: 'Legenda', t }); }
+    if (BUSCA.filtro === 'tudo' || BUSCA.filtro === 'capa') {
+      const t = trechoCom(m.capaTexto || '', tn, 90); if (t) fontes.push({ tipo: 'capa', rot: 'Headline', t });
+      (m.paginas || []).forEach((p, k) => { const t2 = trechoCom(p.texto || '', tn, 90); if (t2) fontes.push({ tipo: 'capa', rot: `Página ${k + 1}`, t: t2 }); });
+    }
+    if (fontes.length) achados.push({ m, fontes });
+  }
+  achados.sort((a, b) => ((b.m.desemp && b.m.desemp.x) || 0) - ((a.m.desemp && a.m.desemp.x) || 0) || (b.m.data || 0) - (a.m.data || 0));
+  const perfis = new Set(achados.map((x) => x.m.perfil));
+  $('#busca-info').textContent = achados.length ? `${achados.length} post${achados.length > 1 ? 's' : ''} em ${perfis.size} perfi${perfis.size > 1 ? 's' : 'l'} · os de melhor desempenho primeiro` : `Nada com "${BUSCA.termo}" no que você já baixou (${Object.keys(memoria).length} posts).`;
+  const mostra = achados.slice(0, 150);
+  $('#busca-res').innerHTML = mostra.map((x, i) => {
+    const m = x.m;
+    const link = `https://www.instagram.com/${m.tipo === 'carrossel' ? 'p' : 'reel'}/${m.codigo}/`;
+    return `<div class="busca-item" data-i="${i}"><div class="busca-cab"><b>@${esc(m.perfil || '?')}</b><small>${m.data ? new Date(m.data * 1000).toLocaleDateString('pt-BR') : ''}${m.desemp ? ' · ' + fmtX(m.desemp.x) : ''}${m.tipo === 'carrossel' ? ' · carrossel' : ''}</small></div>
+      ${x.fontes.map((f, k) => `<p class="busca-trecho"><span class="busca-fonte" data-tempo="${i}-${k}">${f.rot}</span> ${esc(f.t.antes)}<mark>${esc(f.t.achado)}</mark>${esc(f.t.depois)}</p>`).join('')}
+      <div class="busca-bts"><button type="button" class="mini-bt" data-copiar="${i}">Copiar trecho</button><button type="button" class="mini-bt" data-abrir-ig="${esc(link)}">Abrir no Instagram ↗</button></div></div>`;
+  }).join('');
+  $$('#busca-res [data-abrir-ig]').forEach((b) => (b.onclick = () => { A.toque(); A.abrirLink ? A.abrirLink(b.dataset.abrirIg) : window.open(b.dataset.abrirIg); }));
+  $$('#busca-res [data-copiar]').forEach((b) => (b.onclick = () => { const x = mostra[+b.dataset.copiar]; const f = x.fontes[0]; A.copiar(`${f.t.antes}${f.t.achado}${f.t.depois}\n— @${x.m.perfil} · https://www.instagram.com/reel/${x.m.codigo}/`); aviso('Trecho copiado'); }));
+  // tempo exato da fala (vem dos trechos guardados com o vídeo)
+  for (let i = 0; i < mostra.length; i++) {
+    const x = mostra[i];
+    const kf = x.fontes.findIndex((f) => f.tipo === 'fala');
+    if (kf < 0) continue;
+    const r = await IDB.pegar(x.m.codigo);
+    const tr = r && r.trechos && r.trechos.find((t) => semAcento(t.texto).includes(tn));
+    const el = $(`#busca-res [data-tempo="${i}-${kf}"]`);
+    if (tr && el && tr.ini != null) el.textContent = `Fala ${fmtT(tr.ini)}`;
+  }
+}
+$('#form-busca-arq').addEventListener('submit', (e) => { e.preventDefault(); const t = $('#in-busca-arq').value; if (t.trim()) { A.toque(); $('#in-busca-arq').blur(); buscarNoArquivo(t); } });
+$('#form-busca2').addEventListener('submit', (e) => { e.preventDefault(); $('#in-busca2').blur(); buscarNoArquivo($('#in-busca2').value); });
+$$('#busca-filtros button').forEach((b) => b.addEventListener('click', () => { BUSCA.filtro = b.dataset.f; A.toque(); buscarNoArquivo(BUSCA.termo); }));
+
 // ================= arquivo do perfil: tudo o que foi lido, o que já baixou e o que falta =================
 const ARQ = { nome: '', videos: [], filtro: 'todos', sel: new Set(), lotes: null };
 function estadoPost(v) {
@@ -3361,7 +3419,9 @@ function pintarPainel() {
 // Cada post tem até 3 etapas independentes: texto (baixar + transcrever), capa (imagem + texto da capa;
 // nos carrosséis, as páginas) e prints (cenas do vídeo). As etapas andam ao mesmo tempo, com limites
 // globais divididos entre todos os perfis que estão rodando.
-const LIM = (() => { const mk = (n) => ({ n, ativos: 0, fila: [] }); return { video: mk(2), transc: mk(1), local: mk(1), rede: mk(4), prints: mk(EH_PC ? 2 : 1) }; })();
+const NUCLEOS = navigator.hardwareConcurrency || 4;
+// PC forte faz mais coisas ao mesmo tempo; celular fica leve para não esquentar
+const LIM = (() => { const mk = (n) => ({ n, ativos: 0, fila: [] }); return { video: mk(EH_PC ? (NUCLEOS >= 8 ? 4 : 3) : 2), transc: mk(1), local: mk(1), rede: mk(EH_PC ? 6 : 4), prints: mk(EH_PC ? (NUCLEOS >= 12 ? 4 : NUCLEOS >= 8 ? 3 : 2) : 1) }; })();
 async function comLimite(l, fn) {
   while (l.ativos >= l.n) await new Promise((ok) => l.fila.push(ok));
   l.ativos++;
@@ -3521,8 +3581,24 @@ async function rodar(s) {
   const trilhas = [];
   for (let n = 0; n < 3; n++) trilhas.push(trilha('texto'));
   for (let n = 0; n < 4; n++) trilhas.push(trilha('capa'));
-  for (let n = 0; n < 2; n++) trilhas.push(trilha('prints'));
+  for (let n = 0; n < LIM.prints.n; n++) trilhas.push(trilha('prints'));
   await Promise.all(trilhas);
+  // uma segunda tentativa automática para o que falhou (com o link do vídeo renovado)
+  const falhas = s.itens.filter((v) => ['texto', 'capa', 'prints'].some((k) => v.et[k] === 'erro'));
+  if (falhas.length && !s.retentou && !s.cancelar && !E.cancelar) {
+    s.retentou = true;
+    if (E.sessao === s) $('#pp-sub').textContent = `Tentando de novo ${falhas.length} que falharam…`;
+    for (const v of falhas) {
+      ['texto', 'capa', 'prints'].forEach((k) => { if (v.et[k] === 'erro') v.et[k] = 'fila'; });
+      if (!v.arquivo && temCaptura()) { try { await atualizarUrls(v); } catch (e) {} }
+      s.pinta(v);
+    }
+    const de2 = [];
+    for (let n = 0; n < 2; n++) de2.push(trilha('texto'));
+    for (let n = 0; n < 2; n++) de2.push(trilha('capa'));
+    de2.push(trilha('prints'));
+    await Promise.all(de2);
+  }
   s.itens.forEach((v) => { ['texto', 'capa', 'prints'].forEach((k) => { if (v.et[k] === 'rodando' || v.et[k] === 'fila') v.et[k] = s.cancelar || E.cancelar ? 'fila' : 'erro'; }); v.estado = s.cancelar || E.cancelar ? (estadoDoItem(v) === 'pronto' ? 'pronto' : 'cancelado') : estadoDoItem(v); if (v.estado === 'pronto') lembrar(v, s.perfil.nome); });
   s.fim = Date.now();
   if (E.sessao === s) { s.itens.forEach((v, i) => pintarItem(i)); pintarPainel(); }
