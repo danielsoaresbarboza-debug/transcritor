@@ -457,7 +457,7 @@
           l.push('### Texto das páginas (OCR, completo)');
           const pags = v.paginas || [];
           if (!pags.length) l.push('(páginas não coletadas)');
-          pags.forEach((pg, k) => { l.push(`#### Página ${k + 1}`, pg.texto ? cru(pg.texto) : '(sem texto lido nesta página)'); });
+          pags.forEach((pg, k) => { l.push(`#### Página ${k + 1}`, pg.texto ? cru(pg.texto) : (v.semOcr ? '(texto não lido: modo só imagens; veja a imagem da página)' : '(sem texto lido nesta página)')); });
           l.push('');
         } else {
           const hl = v.headline || headlineLimpa(v.capaTexto);

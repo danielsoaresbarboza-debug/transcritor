@@ -1196,7 +1196,9 @@ function pintarSel() {
   const nLotes = (E.lotes || []).length;
   $$('#tec-rap [data-rap]').forEach((b) => {
     const g = b.dataset.rap;
-    const alvo = g === 'limpar' || g === 'semjá' ? [] : g === 'lote' ? E.videos : (E.lotes || []).flatMap((l) => l.grupos[g] || []);
+    const alvo = g === 'limpar' || g === 'semjá' ? [] : g === 'lote' ? E.videos : g === 'carr' ? E.videos.filter(ehCarr) : g === 'vid' ? E.videos.filter((v) => !ehCarr(v)) : (E.lotes || []).flatMap((l) => l.grupos[g] || []);
+    if (g === 'carr') b.textContent = `Só 🖼 carrosséis (${alvo.length})`;
+    if (g === 'vid') b.textContent = `Só 🎬 vídeos (${alvo.length})`;
     if (g === 'lote') b.textContent = `Tudo carregado (${E.videos.length})`;
     if (g === 'top') b.textContent = nLotes > 1 ? `Só 🏆 Top 20 de cada lote` : 'Só 🏆 Top 20';
     b.classList.toggle('oculto', g === 'semjá' ? !marcados.some((v) => baixado(v.codigo)) : g !== 'limpar' && g !== 'lote' && !alvo.length);
@@ -1221,12 +1223,12 @@ $$('#tec-rap [data-rap]').forEach((b) => b.addEventListener('click', () => {
     A.toque(); pintarSel(); aviso(n ? `Tirei ${n} que você já tinha baixado` : 'Nenhum dos marcados foi baixado antes'); return;
   }
   const g = b.dataset.rap;
-  const alvo = g === 'lote' ? E.videos : (E.lotes || []).flatMap((l) => l.grupos[g] || []);
+  const alvo = g === 'lote' ? E.videos : g === 'carr' ? E.videos.filter(ehCarr) : g === 'vid' ? E.videos.filter((v) => !ehCarr(v)) : (E.lotes || []).flatMap((l) => l.grupos[g] || []);
   if (!alvo.length) { aviso('Nenhum post nesse grupo'); return; }
   E.sel = new Set(alvo.map((v) => v.codigo));
   $$('#grade .vid').forEach((el) => el.classList.toggle('sel', E.sel.has(el.dataset.c)));
   A.toque(); pintarSel();
-  aviso(g === 'lote' ? `Todos os ${alvo.length} posts carregados marcados` : `Só ${AN.GRUPOS[g].rotulo}: ${alvo.length} posts marcados`);
+  aviso(g === 'carr' ? `${alvo.length} carrosséis marcados` : g === 'vid' ? `${alvo.length} vídeos marcados` : g === 'lote' ? `Todos os ${alvo.length} posts carregados marcados` : `Só ${AN.GRUPOS[g].rotulo}: ${alvo.length} posts marcados`);
 }));
 $('#btn-tudo').addEventListener('click', () => { Object.keys(ROT_OP).forEach((k) => { pref.saida[k] = true; }); salvarPref(); pintarSel(); iniciarDownload(); });
 $$('#filtros button').forEach((b) => b.addEventListener('click', () => {
@@ -1741,7 +1743,8 @@ async function midiaDoVideo(v, blob, nPrints) {
   try { await guardarMidia(v.codigo, arquivos, v.trechos); } catch (e) { v.imgs = []; }
 }
 
-async function processarCarrossel(v, passo) {
+async function processarCarrossel(v, passo, lerPaginas) {
+  const ocr = lerPaginas !== false;
   if (!v.paginas || !v.paginas.length) await atualizarUrls(v);
   let pags = v.paginas;
   if (!pags || !pags.length) throw new Error('Não consegui as páginas do carrossel');
@@ -1760,10 +1763,11 @@ async function processarCarrossel(v, passo) {
     }
     if (!b) continue;
     arquivos.push({ nome: `pag-${pad2(k + 1)}.${extDe(b)}`, blob: b });
-    if (!pags[k].texto) pags[k].texto = await lerTexto(b);
+    if (ocr && !pags[k].texto) pags[k].texto = await lerTexto(b);
   }
   if (!arquivos.length) throw new Error('Não consegui baixar as páginas');
   v.paginas = pags; v.nPaginas = pags.length;
+  if (!ocr) v.semOcr = true; else delete v.semOcr;
   try { v.imgs = await juntarMidia(v.codigo, arquivos); } catch (e) { v.imgs = arquivos.map((a) => a.nome); }
 }
 const textoPaginas = (v) => (v.paginas || []).map((p, k) => `Página ${k + 1}\n${p.texto || '(sem texto)'}`).join('\n\n');
@@ -3103,8 +3107,17 @@ $('#abas-perfil-v [data-ir-dl]').addEventListener('click', () => { if (E.perfil)
 $('#abas-perfil-a [data-ir-posts]').addEventListener('click', () => { A.toque(); abrirPerfilPronto(ARQ.nome); });
 $('#abas-perfil-a [data-ir-dl]').addEventListener('click', () => { A.toque(); abrirHistPerfil(ARQ.nome); });
 // atalhos do que baixar
-const PRESETS_SAIDA = { headlines: { headline: true, legenda: true, transcricao: false, prints: false, insights: false, metricas: true }, falas: { headline: false, legenda: true, transcricao: true, prints: false, insights: false, metricas: true }, tudo: { headline: true, legenda: true, transcricao: true, prints: true, insights: false, metricas: true } };
-$$('#tec-presets [data-p]').forEach((b) => b.addEventListener('click', () => { Object.assign(pref.saida, PRESETS_SAIDA[b.dataset.p]); salvarPref(); A.toque(); pintarSel(); }));
+const PRESETS_SAIDA = { headlines: { headline: true, legenda: true, transcricao: false, prints: false, insights: false, metricas: true }, falas: { headline: false, legenda: true, transcricao: true, prints: false, insights: false, metricas: true }, tudo: { headline: true, legenda: true, transcricao: true, prints: true, insights: false, metricas: true }, imagens: { headline: false, legenda: true, transcricao: false, prints: false, insights: false, metricas: true } };
+$$('#tec-presets [data-p]').forEach((b) => b.addEventListener('click', () => {
+  Object.assign(pref.saida, PRESETS_SAIDA[b.dataset.p]); salvarPref(); A.toque();
+  // "Carrosséis: só imagens" já marca só os carrosséis
+  if (b.dataset.p === 'imagens') {
+    const c = E.videos.filter(ehCarr);
+    if (c.length) { E.sel = new Set(c.map((v) => v.codigo)); $$('#grade .vid').forEach((el) => el.classList.toggle('sel', E.sel.has(el.dataset.c))); aviso(`${c.length} carrosséis marcados · só as imagens, sem ler o texto`); }
+    else aviso('Este perfil não tem carrosséis carregados');
+  }
+  pintarSel();
+}));
 $('#tab-ajustes').addEventListener('click', () => { A.toque(); abrirFolha('f-ajustes'); });
 // resumo das opções da coleta (ficam recolhidas, com o padrão já escolhido)
 function pintarResumoColeta() {
@@ -3664,7 +3677,8 @@ async function etapaTexto(s, v) {
   if (v.trechos && !v.arquivo) await juntarMidia(v.codigo, [], v.trechos);
 }
 async function etapaCapa(s, v) {
-  if (ehCarr(v)) { await comLimite(LIM.rede, () => processarCarrossel(v, null)); return; }
+  // "Só imagens": baixa as páginas e não lê o texto delas (mais rápido e leve)
+  if (ehCarr(v)) { await comLimite(LIM.rede, () => processarCarrossel(v, null, !s.saida || s.saida.headline !== false)); return; }
   let capa = null;
   await comLimite(LIM.rede, async () => {
     try { capa = await baixarImagem(v.capa || v.thumb); }
