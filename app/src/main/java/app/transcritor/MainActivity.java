@@ -490,6 +490,12 @@ public class MainActivity extends Activity {
     // ---------- compartilhar a partir do Instagram ----------
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (paginaPronta) web.postDelayed(() -> js("window.aoVoltarAoApp && aoVoltarAoApp()"), 400);
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         tratarIntent(intent);

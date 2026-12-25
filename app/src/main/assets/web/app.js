@@ -89,7 +89,7 @@ function lembrar(v, perfil) {
     data: v.data || null, duracao: v.duracao || null, views: v.views || null, em: Date.now(),
     arquivo: nomeArq(v) || undefined,
     tipo: v.tipo || undefined, capaTexto: v.capaTexto || undefined, headline: v.headline || (v.tipo === 'carrossel' ? AN.tituloDaPagina((v.paginas || [])[0]) : AN.headlineLimpa(v.capaTexto)) || undefined, nPaginas: v.nPaginas || undefined,
-    paginas: v.tipo === 'carrossel' ? (v.paginas || []).map((p) => ({ texto: p.texto || '', estrutura: p.estrutura || undefined })) : undefined, semOcr: v.semOcr || undefined,
+    paginas: v.tipo === 'carrossel' ? (v.paginas || []).map((p) => ({ texto: p.texto || '', estrutura: p.estrutura || undefined, visual: p.visual || undefined })) : undefined, semOcr: v.semOcr || undefined,
     imgs: v.imgs && v.imgs.length ? v.imgs : undefined,
     curtidas: v.curtidas ?? undefined, comentarios: v.comentarios ?? undefined, compartilhamentos: v.compartilhamentos ?? undefined,
     audio: v.audio || undefined, coautores: v.coautores || undefined, desemp: v.desemp || undefined,
@@ -1743,6 +1743,38 @@ async function midiaDoVideo(v, blob, nPrints) {
   try { await guardarMidia(v.codigo, arquivos, v.trechos); } catch (e) { v.imgs = []; }
 }
 
+// medidas visuais de uma imagem, sem IA: cores principais, brilho, saturação, quanto da página é texto e onde fica o título
+async function medirVisual(blob, ocr) {
+  try {
+    const bm = await createImageBitmap(blob);
+    const W = 48, H = Math.max(1, Math.round(48 * bm.height / bm.width));
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bm, 0, 0, W, H);
+    const d = g.getImageData(0, 0, W, H).data;
+    const baldes = new Map(); let soma = 0, somaS = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], gg = d[i + 1], b = d[i + 2];
+      const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+      soma += 0.2126 * r + 0.7152 * gg + 0.0722 * b; somaS += mx ? (mx - mn) / mx : 0; n++;
+      const k = ((r >> 5) << 6) | ((gg >> 5) << 3) | (b >> 5);
+      const e = baldes.get(k) || { c: 0, r: 0, g: 0, b: 0 }; e.c++; e.r += r; e.g += gg; e.b += b; baldes.set(k, e);
+    }
+    const hex = (x) => Math.round(x).toString(16).padStart(2, '0');
+    const cores = [...baldes.values()].sort((a, b) => b.c - a.c).slice(0, 3).map((e) => ({ hex: '#' + hex(e.r / e.c) + hex(e.g / e.c) + hex(e.b / e.c), pct: Math.round((e.c / n) * 100) }));
+    const out = { cores, brilho: Math.round(soma / n / 2.55), saturacao: Math.round((somaS / n) * 100), proporcao: Math.round((bm.width / bm.height) * 100) / 100 };
+    const L = (ocr && !ocr.erro && ocr.linhas) || [];
+    const AW = (ocr && ocr.largura) || bm.width, AH = (ocr && ocr.altura) || bm.height;
+    if (L.length && L.every((l) => l.h > 0)) {
+      out.textoArea = Math.min(100, Math.round((L.reduce((q, l) => q + (l.w || 0) * l.h, 0) / (AW * AH)) * 100));
+      const maior = L.reduce((a, l) => (l.h > a.h ? l : a), L[0]);
+      const yc = (maior.y + maior.h / 2) / AH;
+      out.tituloPos = yc < 0.36 ? 'topo' : yc > 0.64 ? 'base' : 'meio';
+      out.tituloAltura = Math.round((maior.h / AH) * 1000) / 10;
+    }
+    return out;
+  } catch (e) { return null; }
+}
 async function processarCarrossel(v, passo, lerPaginas) {
   const ocr = lerPaginas !== false;
   if (!v.paginas || !v.paginas.length) await atualizarUrls(v);
@@ -1765,9 +1797,10 @@ async function processarCarrossel(v, passo, lerPaginas) {
     arquivos.push({ nome: `pag-${pad2(k + 1)}.${extDe(b)}`, blob: b });
     if (ocr && !pags[k].texto && pref.lerTexto !== false) {
       // com posição e tamanho de cada linha: separa título, subtítulo, texto e letra pequena
-      if (A.ocrBlocos) { const o = await lerOcrBlocos(b); const h = AN.hierarquiaPagina(o && !o.erro ? o : null); pags[k].texto = h.texto; pags[k].estrutura = h.estrutura.length ? h.estrutura : undefined; }
+      if (A.ocrBlocos) { const o = await lerOcrBlocos(b); const h = AN.hierarquiaPagina(o && !o.erro ? o : null); pags[k].texto = h.texto; pags[k].estrutura = h.estrutura.length ? h.estrutura : undefined; pags[k].visual = await medirVisual(b, o) || undefined; }
       else pags[k].texto = await lerTexto(b);
     }
+    if (!pags[k].visual) pags[k].visual = await medirVisual(b, null) || undefined;
   }
   if (!arquivos.length) throw new Error('Não consegui baixar as páginas');
   v.paginas = pags; v.nPaginas = pags.length;
@@ -2068,6 +2101,37 @@ async function mosaicoComparativo(capas, perfil) {
   const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.86));
   return { nome: 'comparacao-melhores-x-fracos.jpg', blob, posts: [] };
 }
+// descrição visual das capas dos carrosséis pela IA (Gemini). Vai num arquivo separado: é interpretação, não dado bruto.
+async function visualCarrosseisIA(s, capasCarr) {
+  const mos = await mosaicosDeCapas(capasCarr, s.perfil.nome);
+  const capasJs = [], padroes = [];
+  for (let i = 0; i < mos.length; i += 4) {
+    const parte = mos.slice(i, i + 4);
+    const nums = parte.flatMap((m) => m.posts.map((v) => v.num));
+    const imgs = [];
+    for (const m of parte) imgs.push(await blobB64(m.blob));
+    const lista = parte.flatMap((m) => m.posts).map((v) => `#${v.num}: ${v.desemp && v.desemp.x != null ? v.desemp.x + 'x' : 's/ desempenho'} · ${v.curtidas ?? '-'} curtidas · gancho lido: ${String(AN.tituloDaPagina((v.paginas || [])[0]) || '').slice(0, 120)}`).join('\n');
+    const pedido = `As imagens são mosaicos com as CAPAS (página 1) de carrosséis do Instagram de @${s.perfil.nome}. Embaixo de cada capa há o rótulo #N.\nDados de cada uma:\n${lista}\n\nPara CADA capa #N (${nums.join(', ')}), descreva o visual com objetividade, sem inventar o que não dá para ver. Responda JSON: {"capas":[{"n":N,"tipo":"foto | ilustração | print de tela | só texto | colagem | outro","o_que_aparece":"pessoas, objetos, marcas, cenário","composicao":"onde está o texto e a imagem, enquadramento, espaço vazio","tipografia":"estilo da letra, caixa alta, destaque de palavras, cores do texto","cores_e_clima":"paleta e sensação","chamariz":"o elemento que mais puxa o olho"}],"padroes":["padrões visuais que se repetem nas capas de melhor desempenho em comparação com as piores, citando os #N"]}`;
+    try {
+      const j = await iaChat('Você descreve imagens de forma objetiva e encontra padrões visuais. Cita as capas pelo número #N. Responde só com JSON válido.', pedido, 12000, imgs);
+      (j && j.capas || []).forEach((c) => capasJs.push(c));
+      (j && j.padroes || []).forEach((p) => padroes.push(p));
+    } catch (e) { padroes.push(`(parte com as capas ${nums[0]}–${nums[nums.length - 1]} não foi analisada: ${(e && e.message) || 'erro'})`); }
+  }
+  if (!capasJs.length && !padroes.length) return '';
+  const porN = new Map(capasJs.map((c) => [Number(c.n), c]));
+  const L = [`# Visual das capas dos carrosséis de @${s.perfil.nome} (análise da IA)`, '', `Feito por ${iaChat.ultimo || 'IA'} olhando os mosaicos das capas. É interpretação da IA, separada dos dados brutos (carrosseis.md). Confira nas imagens da pasta capas/.`, ''];
+  if (padroes.length) { L.push('## Padrões visuais', ''); padroes.forEach((p) => L.push('- ' + p)); L.push(''); }
+  L.push('## Capa por capa', '');
+  capasCarr.map((c) => c.v).sort((a, b) => (b.desemp && b.desemp.x || 0) - (a.desemp && a.desemp.x || 0)).forEach((v) => {
+    const c = porN.get(v.num);
+    L.push(`### #${v.num} · ${v.desemp && v.desemp.x != null ? v.desemp.x + 'x' : 's/ desempenho'} · ${v.curtidas ?? '-'} curtidas`);
+    if (!c) { L.push('- (a IA não descreveu esta capa)', ''); return; }
+    [['Tipo', c.tipo], ['O que aparece', c.o_que_aparece], ['Composição', c.composicao], ['Tipografia', c.tipografia], ['Cores e clima', c.cores_e_clima], ['Chamariz', c.chamariz]].forEach(([k, t]) => { if (t) L.push(`- **${k}:** ${t}`); });
+    L.push('');
+  });
+  return L.join('\n');
+}
 async function relatorioIA(s, itens, mosaicos) {
   if (!temIA()) return { md: null, erro: 'Sem chave do Gemini ou do Groq em Ajustes: o relatório da IA não foi gerado.' };
   try {
@@ -2190,6 +2254,11 @@ async function exportarPacote(modo, sessao) {
     if (o.metricas) textos.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(itens, o)], { type: 'text/csv' }) });
     if (pref.enxuto === 's') textos.push({ nome: 'enxuto.md', blob: new Blob([gerarMdIA(s, itens.map((v, i) => ({ v, i })), {}, 1, 1)], { type: 'text/markdown' }) });
     if (o.insights) { const md = await relatorio(); if (md) textos.push({ nome: 'relatorio-ia.md', blob: new Blob([md], { type: 'text/markdown' }) }); }
+    if (o.insights && pref.gemini && capas.some((c) => ehCarr(c.v) && c.blob)) {
+      passo('A IA está olhando as capas dos carrosséis…');
+      const r = await visualCarrosseisIA(s, capas.filter((c) => ehCarr(c.v) && c.blob));
+      if (r) textos.push({ nome: 'carrosseis-visual-ia.md', blob: new Blob([r], { type: 'text/markdown' }) });
+    }
     passo('Salvando…');
     const todos = [...textos, ...imgsCapas, ...arquivos];
     await salvar(todos);
@@ -4284,3 +4353,28 @@ window.coletarDoIg = (nome) => {
 };
 $('#btn-instagram').addEventListener('click', abrirInstagram);
 $('#btn-ver-instagram').addEventListener('click', abrirInstagram);
+
+
+// ================= link do Instagram copiado: oferece coletar ao voltar para o app =================
+let ultimoLinkVisto = ler('ultimoLinkCopiado', '');
+async function conferirLinkCopiado() {
+  let t = '';
+  try { t = A.colar ? A.colar() : ''; } catch (e) {}
+  t = String(t || '').trim();
+  if (!t || t === ultimoLinkVisto || !/instagram\.com\//i.test(t)) return;
+  ultimoLinkVisto = t; gravar('ultimoLinkCopiado', t);
+  const post = /instagram\.com\/(?:[A-Za-z0-9_.]+\/)?(?:reel|reels|p|tv)\//i.test(t);
+  const nome = post ? '' : limparPerfil(t);
+  if (!post && !/^[a-z0-9._]{2,30}$/.test(nome)) return;
+  const el = $('#link-copiado');
+  $('#lc-texto').textContent = post ? 'Você copiou um link de post do Instagram' : `Você copiou o perfil @${nome}`;
+  $('#lc-coletar').textContent = post ? 'Coletar o autor' : `Coletar @${nome}`;
+  $('#lc-coletar').onclick = () => { el.classList.add('oculto'); A.toque(); fecharFolhas(); ir('inicio'); receberTexto(t, true); };
+  el.classList.remove('oculto');
+  clearTimeout(conferirLinkCopiado.t);
+  conferirLinkCopiado.t = setTimeout(() => el.classList.add('oculto'), 20000);
+}
+$('#lc-fechar').addEventListener('click', () => $('#link-copiado').classList.add('oculto'));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(conferirLinkCopiado, 500); });
+addEventListener('focus', () => setTimeout(conferirLinkCopiado, 300));
+window.aoVoltarAoApp = () => setTimeout(conferirLinkCopiado, 300);

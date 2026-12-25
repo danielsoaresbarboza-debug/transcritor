@@ -522,6 +522,18 @@
   const nPal = (t) => (String(t || '').match(/[\p{L}\p{N}]+/gu) || []).length;
 
   // um .md com todos os carrosséis: ranking, padrões medidos (sem IA) e o texto de cada página
+  const familia = (hex) => {
+    const r = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+    if (l < 0.14) return 'preto'; if (l > 0.9) return 'branco'; if (d < 0.12) return l < 0.5 ? 'cinza escuro' : 'cinza claro';
+    let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h = (h * 60 + 360) % 360;
+    return h < 15 || h >= 345 ? 'vermelho' : h < 40 ? 'laranja' : h < 65 ? 'amarelo' : h < 160 ? 'verde' : h < 200 ? 'ciano' : h < 255 ? 'azul' : h < 290 ? 'roxo' : 'rosa';
+  };
+  const descVisual = (vi) => [
+    vi.cores && vi.cores.length ? 'cores ' + vi.cores.map((c) => `${c.hex} (${familia(c.hex)}, ${c.pct}%)`).join(', ') : '',
+    vi.brilho != null ? `brilho ${vi.brilho}/100` : '', vi.saturacao != null ? `saturação ${vi.saturacao}/100` : '',
+    vi.textoArea != null ? `texto ocupa ${vi.textoArea}% da página` : '', vi.tituloPos ? `letra maior no ${vi.tituloPos}` : '',
+  ].filter(Boolean).join(' · ');
   function mdCarrosseis(o) {
     const nome = (o.perfil && o.perfil.nome) || '';
     const its = (o.itens || []).filter((v) => v.tipo === 'carrossel');
@@ -560,17 +572,31 @@
           `| Palavras no gancho | ${mp(top)} | ${mp(fim)} |`, `| Palavras por página | ${mt(top)} | ${mt(fim)} |`,
           `| Gancho começa com número | ${num1(top)}% | ${num1(fim)}% |`, `| Gancho é pergunta | ${perg(top)}% | ${perg(fim)}% |`,
           `| Páginas (mediana) | ${mediana(top.map((v) => v.nPaginas || (v.paginas || []).length))} | ${mediana(fim.map((v) => v.nPaginas || (v.paginas || []).length))} |`, '');
+        // visual da capa (página 1), medido na imagem
+        const vis = (v) => ((v.paginas || [])[0] || {}).visual;
+        const mv = (a, k) => { const x = a.map(vis).filter((q) => q && q[k] != null).map((q) => q[k]); return x.length ? Math.round(x.reduce((p, q) => p + q, 0) / x.length) : '-'; };
+        const freq = (a, f) => { const c = {}; a.map(vis).filter(Boolean).forEach((q) => { const k = f(q); if (k) c[k] = (c[k] || 0) + 1; }); return Object.entries(c).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k, n]) => `${k} (${n})`).join(', ') || '-'; };
+        if (top.concat(fim).some(vis)) {
+          L.push(`**Visual da capa: ${t} melhores × ${t} piores** (medido na imagem, sem IA)`, '', '| Medida | Melhores | Piores |', '|---|---|---|',
+            `| Brilho médio (0–100) | ${mv(top, 'brilho')} | ${mv(fim, 'brilho')} |`, `| Saturação média (0–100) | ${mv(top, 'saturacao')} | ${mv(fim, 'saturacao')} |`,
+            `| Área com texto | ${mv(top, 'textoArea')}% | ${mv(fim, 'textoArea')}% |`,
+            `| Onde fica a letra maior | ${freq(top, (q) => q.tituloPos)} | ${freq(fim, (q) => q.tituloPos)} |`,
+            `| Cor principal | ${freq(top, (q) => q.cores && q.cores[0] && familia(q.cores[0].hex))} | ${freq(fim, (q) => q.cores && q.cores[0] && familia(q.cores[0].hex))} |`, '');
+        }
       }
     }
     // ---- cada carrossel, completo ----
     L.push('## Todos os carrosséis, página por página', '');
     rank.forEach((v) => {
       L.push(`### #${v.num || ''} · ${xDe(v) != null ? xDe(v) + 'x' : 's/ desempenho'} · ${num(v.curtidas)} curtidas · ${num(v.comentarios)} coment. · ${v.nPaginas || (v.paginas || []).length} págs · ${dia(v.data)}`);
-      L.push(`Link: https://www.instagram.com/p/${v.codigo}/`, '');
+      L.push(`Link: https://www.instagram.com/p/${v.codigo}/`);
+      (v.imagens || []).forEach((t) => L.push(t));
+      L.push('');
       if (v.descricao) L.push('**Legenda (completa):**', '~~~~text', String(v.descricao), '~~~~', '');
       (v.paginas || []).forEach((p, k) => {
         L.push(`**Página ${k + 1}**`);
         if (p.estrutura && p.estrutura.length) p.estrutura.forEach((e) => L.push(`- *${NIVEIS[e.n] || e.n}:* ${e.t.replace(/\n/g, ' / ')}`));
+        if (p.visual) L.push(`- *Visual (medido):* ${descVisual(p.visual)}`);
         else if (p.texto) L.push('~~~~text', p.texto, '~~~~');
         else L.push(v.semOcr ? '- (texto não lido: modo só imagens)' : '- (sem texto lido nesta página)');
         L.push('');
