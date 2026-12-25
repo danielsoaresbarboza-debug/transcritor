@@ -6,5 +6,5 @@ const assinc = (n) => (...a) => { ipcRenderer.send('assinc', n, a); };
 const Android = {};
 ['logado', 'colar', 'versao', 'plataforma', 'salvar', 'salvarEm', 'salvarBinario', 'binInicio', 'binParte', 'binFim', 'googleEstado', 'googleConfig', 'wifi'].forEach((n) => { Android[n] = sinc(n); });
 ['entrar', 'sair', 'copiar', 'igAbrir', 'igMostrar', 'igRolar', 'igRolarVolta', 'igPedirEstado', 'igFetch', 'aviso', 'toque',
-  'manterTelaLigada', 'abrirLink', 'compartilhar', 'compartilharTexto', 'notificar', 'groq', 'groqChat', 'groqModelos', 'ocr', 'http', 'ocrBlocos', 'atualizar', 'googleEntrar', 'googleSair', 'gapi'].forEach((n) => { Android[n] = assinc(n); });
+  'manterTelaLigada', 'abrirLink', 'compartilhar', 'compartilharTexto', 'notificar', 'groq', 'groqChat', 'groqModelos', 'ocr', 'http', 'ocrBlocos', 'atualizar', 'procurarVersao', 'googleEntrar', 'googleSair', 'gapi'].forEach((n) => { Android[n] = assinc(n); });
 contextBridge.exposeInMainWorld('Android', Android);

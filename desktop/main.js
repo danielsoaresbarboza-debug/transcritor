@@ -402,6 +402,16 @@ const assinc = {
     jsApp(`window.aoOcrBlocos && window.aoOcrBlocos(${+id},${q(JSON.stringify(saida))})`);
   },
   // baixa o instalador novo do GitHub, abre e fecha o app para a instalação substituir a versão atual
+  // consulta as publicações do GitHub pelo processo principal (não depende da página)
+  procurarVersao: async (id) => {
+    let st = 0, txt = '';
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
+      const r = await net.fetch('https://api.github.com/repos/danielsoaresbarboza-debug/transcritor/releases?per_page=20', { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Transcritor-PC' }, signal: ctl.signal });
+      clearTimeout(t); st = r.status; txt = await r.text();
+    } catch (e) { txt = String(e && e.message); }
+    jsApp(`window.aoProcurarVersao && window.aoProcurarVersao(${+id},${st},${q(txt)})`);
+  },
   atualizar: async (url, tag) => {
     const fs = require('fs'), path = require('path');
     const avisa = (estado, pct, msg) => jsApp(`window.aoAtualizacao && window.aoAtualizacao(${q(estado)},${+pct},${q(msg || '')})`);

@@ -4182,16 +4182,40 @@ function versaoMaior(a, b) {
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const x = pa[i] || 0, y = pb[i] || 0; if (x !== y) return x > y; }
   return false;
 }
+// no PC a consulta passa pelo processo principal; se não houver a ponte, pela página (com tempo-limite)
+let pvSeq = 0; const pvPend = new Map();
+window.aoProcurarVersao = (id, st, txt) => { const f = pvPend.get(id); if (f) { pvPend.delete(id); f({ st, txt }); } };
+async function lerPublicacoes(url) {
+  if (EH_PC && A.procurarVersao) {
+    const r = await new Promise((ok) => { const id = ++pvSeq; pvPend.set(id, ok); A.procurarVersao(id); setTimeout(() => { if (pvPend.has(id)) { pvPend.delete(id); ok({ st: 0, txt: 'tempo esgotado' }); } }, 25000); });
+    if (r.st === 200) return JSON.parse(r.txt);
+    throw new Error(r.st === 403 ? 'o GitHub limitou as consultas; tente daqui a 1 hora' : 'GitHub ' + (r.st || r.txt));
+  }
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch(url, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store', signal: ctl.signal });
+    if (!r.ok) throw new Error(r.status === 403 ? 'o GitHub limitou as consultas; tente daqui a 1 hora' : 'GitHub ' + r.status);
+    return await r.json();
+  } catch (e) { throw new Error(e.name === 'AbortError' ? 'sem resposta do GitHub' : e.message); } finally { clearTimeout(t); }
+}
+function avisoVersao(t, botao) {
+  const el = $('#versao-aviso');
+  if (el) { el.innerHTML = t; el.classList.remove('oculto'); }
+  const b = $('#btn-atualizar-aqui');
+  if (b) b.classList.toggle('oculto', !botao);
+}
 async function checarAtualizacao(manual) {
   const atual = (A.versao && A.versao()) || '';
+  if (manual) { $('#btn-checar').textContent = 'Procurando…'; avisoVersao('Procurando versão nova…', false); }
+  try { await checarAtualizacao2(manual, atual); } finally { if (manual) $('#btn-checar').textContent = 'Procurar atualização'; }
+}
+async function checarAtualizacao2(manual, atual) {
   if (!/^\d+\.\d+/.test(atual)) { if (manual) aviso('Atualização só funciona no app instalado'); return; }
   if (!manual && Date.now() - ler('checouAtualizacao', 0) < 3 * 3600 * 1000 && !ler('novaVersao', null)) return;
   gravar('checouAtualizacao', Date.now());
   try {
     // no PC a versão vem das publicações "pc-1.0.N"; no celular, da última publicação (v1.0.N)
-    const r = await fetch(EH_PC ? REPO_API.replace('/latest', '?per_page=20') : REPO_API, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
-    if (!r.ok) throw new Error('GitHub ' + r.status);
-    let j = await r.json();
+    let j = await lerPublicacoes(EH_PC ? REPO_API.replace('/latest', '?per_page=20') : REPO_API);
     if (EH_PC) j = (j || []).filter((x) => /^pc-/.test(x.tag_name)).sort((a, b) => (versaoMaior(a.tag_name.slice(3), b.tag_name.slice(3)) ? -1 : 1))[0] || {};
     const tag = String(j.tag_name || '').replace(/^(v|pc-)/, '');
     const apk = (j.assets || []).find((x) => (EH_PC ? /(Instalar|Setup).*\.exe$/i.test(x.name) : /\.apk$/i.test(x.name))) || (EH_PC ? (j.assets || []).find((x) => /\.exe$/i.test(x.name) && !/port/i.test(x.name)) : null);
@@ -4202,12 +4226,13 @@ async function checarAtualizacao(manual) {
       $('#at-sub').textContent = `Você está na ${atual}. Toque para atualizar.`;
       $('#at-btn').disabled = false; $('#at-btn').textContent = 'Atualizar';
       $('#atualiza').classList.remove('oculto');
+      if (manual) avisoVersao(`<b>Versão ${tag} disponível</b> (você está na ${atual})`, true);
     } else {
       gravar('novaVersao', null);
       $('#atualiza').classList.add('oculto');
-      if (manual) aviso(`Você já está na versão mais nova (${atual}) ✓`);
+      if (manual) { aviso(`Você já está na versão mais nova (${atual}) ✓`); avisoVersao(`Você já está na versão mais nova (${atual}) ✓`, false); }
     }
-  } catch (e) { if (manual) aviso('Não consegui ver se tem versão nova. Tente de novo.'); }
+  } catch (e) { if (manual) { aviso('Não consegui ver se tem versão nova: ' + e.message); avisoVersao('Não consegui ver se tem versão nova: ' + esc(e.message), false); } }
 }
 $('#at-btn').addEventListener('click', () => {
   if (!novaVersao || !A.atualizar) return;
@@ -4224,6 +4249,7 @@ window.aoAtualizacao = (estado, pct, msg) => {
   else if (estado === 'erro') { sub.textContent = 'Não deu para baixar: ' + (msg || 'erro') + '. Tente de novo.'; btn.disabled = false; btn.textContent = 'Tentar de novo'; }
 };
 $('#btn-checar').addEventListener('click', () => { A.toque(); checarAtualizacao(true); });
+$('#btn-atualizar-aqui').addEventListener('click', () => { A.toque(); fecharFolhas && fecharFolhas(); $('#at-btn').click(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checarAtualizacao(false); });
 
 if (EH_PC) {
