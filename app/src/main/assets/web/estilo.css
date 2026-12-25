@@ -752,3 +752,6 @@ html.mini-p .vid .feito{font-size:9px;padding:2px 5px;bottom:6px}
 .guia-passos{padding-left:20px;margin:8px 0 0;font-size:14px;line-height:1.55}
 .guia-passos li{margin-bottom:8px}
 .sel-texto{user-select:all;-webkit-user-select:all;word-break:break-all}
+
+/* ---------- v1.0.151: Instagram por dentro ---------- */
+@media (max-width:600px){ .abas .abas-ig{display:none} }

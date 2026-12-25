@@ -488,6 +488,97 @@
     return '\uFEFF' + COL_POSTS.join(';') + '\n' + linhas.join('\n') + '\n';
   }
 
+  // ---------- carrosséis: texto de cada página separado pelo tamanho da letra ----------
+  // titulo = letra bem maior que a média da página · sub = um pouco maior · texto = corpo · pequeno = notas, créditos · id = @ e links
+  // Nenhuma linha é descartada: todas as linhas do OCR vão para algum nível, na ordem em que aparecem.
+  const NIVEIS = { titulo: 'Título', sub: 'Subtítulo', texto: 'Texto', pequeno: 'Letra pequena', id: '@ / link' };
+  function hierarquiaPagina(ocr) {
+    const linhas = ((ocr && ocr.linhas) || []).map((l) => ({ ...l, texto: String(l.texto || '').replace(/\s+/g, ' ').trim() })).filter((l) => l.texto);
+    if (!linhas.length) return { texto: '', estrutura: [] };
+    const bruto = linhas.map((l) => l.texto).join('\n');
+    const geo = linhas.every((l) => typeof l.h === 'number' && l.h > 0 && typeof l.y === 'number');
+    if (!geo) return { texto: bruto, estrutura: [{ n: 'texto', t: bruto }] };
+    const ord = linhas.slice().sort((a, b) => (Math.abs(a.y - b.y) < Math.min(a.h, b.h) * 0.5 ? (a.x || 0) - (b.x || 0) : a.y - b.y));
+    // altura "normal" da página: mediana ponderada pela quantidade de letras
+    const pesos = [];
+    ord.forEach((l) => { const n = Math.max(1, l.texto.length); for (let i = 0; i < n; i++) pesos.push(l.h); });
+    pesos.sort((a, b) => a - b);
+    const hm = pesos[Math.floor(pesos.length / 2)] || 1;
+    const ehId = (t) => /^@[\w.]+$/.test(t) || /^(www\.|https?:)/i.test(t) || /^[\w.-]+\.(com|br|io|co)(\/\S*)?$/i.test(t);
+    const nivel = (l) => (ehId(l.texto) ? 'id' : l.h >= hm * 1.45 ? 'titulo' : l.h >= hm * 1.15 ? 'sub' : l.h <= hm * 0.72 ? 'pequeno' : 'texto');
+    const est = [];
+    let ant = null;
+    for (const l of ord) {
+      const n = nivel(l);
+      const ult = est[est.length - 1];
+      const perto = ant && (l.y - (ant.y + ant.h)) < Math.max(l.h, ant.h) * 1.3;
+      if (ult && ult.n === n && perto) ult.t += (n === 'titulo' || n === 'sub' ? ' ' : '\n') + l.texto;
+      else est.push({ n, t: l.texto });
+      ant = l;
+    }
+    return { texto: bruto, estrutura: est };
+  }
+  const tituloDaPagina = (p) => { const e = (p && p.estrutura) || []; const t = e.find((x) => x.n === 'titulo') || e.find((x) => x.n === 'sub') || e.find((x) => x.n === 'texto'); return t ? t.t.replace(/\s+/g, ' ').trim() : String((p && p.texto) || '').split('\n')[0] || ''; };
+  const nPal = (t) => (String(t || '').match(/[\p{L}\p{N}]+/gu) || []).length;
+
+  // um .md com todos os carrosséis: ranking, padrões medidos (sem IA) e o texto de cada página
+  function mdCarrosseis(o) {
+    const nome = (o.perfil && o.perfil.nome) || '';
+    const its = (o.itens || []).filter((v) => v.tipo === 'carrossel');
+    const L = [];
+    const num = (x) => (x == null ? '-' : Number(x).toLocaleString('pt-BR'));
+    const dia = (s) => (s ? new Date(s * 1000).toISOString().slice(0, 10) : '-');
+    L.push(`# Carrosséis de @${nome}`, '', `${its.length} carrosséis · gerado em ${new Date(o.geradoEm || Date.now()).toLocaleString('pt-BR')}`, '');
+    L.push('Como ler: o texto de cada página foi separado pelo **tamanho da letra** (Título > Subtítulo > Texto > Letra pequena). É só o OCR reorganizado: nenhuma linha foi cortada, resumida ou reescrita. Desempenho = curtidas ÷ mediana de curtidas dos carrosséis do perfil.', '');
+    const com = its.filter((v) => v.curtidas != null);
+    const med = (() => { const a = com.map((v) => v.curtidas).sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : null; })();
+    const xDe = (v) => (v.desemp && v.desemp.x != null ? v.desemp.x : med && v.curtidas != null ? Math.round((v.curtidas / med) * 100) / 100 : null);
+    const rank = its.slice().sort((a, b) => (xDe(b) ?? -1) - (xDe(a) ?? -1));
+    // ---- ranking dos ganchos (página 1) ----
+    L.push('## Ganchos (título da página 1), do melhor para o pior', '', '| # | Desempenho | Curtidas | Coment. | Págs | Data | Gancho |', '|---|---|---|---|---|---|---|');
+    rank.forEach((v) => L.push(`| ${v.num || ''} | ${xDe(v) != null ? xDe(v) + 'x' : '-'} | ${num(v.curtidas)} | ${num(v.comentarios)} | ${v.nPaginas || (v.paginas || []).length || '-'} | ${dia(v.data)} | ${String(tituloDaPagina((v.paginas || [])[0]) || (v.semOcr ? '(texto não lido)' : '(sem texto)')).replace(/\|/g, '/').slice(0, 160)} |`));
+    L.push('');
+    // ---- padrões medidos ----
+    const faixa = (n) => (n <= 3 ? '1–3' : n <= 6 ? '4–6' : n <= 9 ? '7–9' : '10+');
+    const grupos = {};
+    rank.forEach((v) => { const n = v.nPaginas || (v.paginas || []).length || 0; if (!n || xDe(v) == null) return; const k = faixa(n); (grupos[k] = grupos[k] || []).push(xDe(v)); });
+    const mediana = (a) => { const b = a.slice().sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : null; };
+    if (Object.keys(grupos).length) {
+      L.push('## Padrões medidos (sem IA)', '', '**Quantidade de páginas × desempenho**', '', '| Páginas | Carrosséis | Desempenho mediano |', '|---|---|---|');
+      ['1–3', '4–6', '7–9', '10+'].forEach((k) => { if (grupos[k]) L.push(`| ${k} | ${grupos[k].length} | ${mediana(grupos[k])}x |`); });
+      L.push('');
+      const pal = (v) => nPal(tituloDaPagina((v.paginas || [])[0]));
+      const ok = rank.filter((v) => xDe(v) != null && pal(v));
+      if (ok.length >= 6) {
+        const t = Math.max(3, Math.floor(ok.length / 4));
+        const top = ok.slice(0, t), fim = ok.slice(-t);
+        const mp = (a) => Math.round((a.reduce((s, v) => s + pal(v), 0) / a.length) * 10) / 10;
+        const mt = (a) => Math.round((a.reduce((s, v) => s + (v.paginas || []).reduce((q, p) => q + nPal(p.texto), 0) / Math.max(1, (v.paginas || []).length), 0) / a.length));
+        const num1 = (a) => Math.round((a.filter((v) => /^\s*\d/.test(tituloDaPagina((v.paginas || [])[0]))).length / a.length) * 100);
+        const perg = (a) => Math.round((a.filter((v) => /\?/.test(tituloDaPagina((v.paginas || [])[0]))).length / a.length) * 100);
+        L.push(`**${t} melhores × ${t} piores**`, '', '| Medida | Melhores | Piores |', '|---|---|---|',
+          `| Palavras no gancho | ${mp(top)} | ${mp(fim)} |`, `| Palavras por página | ${mt(top)} | ${mt(fim)} |`,
+          `| Gancho começa com número | ${num1(top)}% | ${num1(fim)}% |`, `| Gancho é pergunta | ${perg(top)}% | ${perg(fim)}% |`,
+          `| Páginas (mediana) | ${mediana(top.map((v) => v.nPaginas || (v.paginas || []).length))} | ${mediana(fim.map((v) => v.nPaginas || (v.paginas || []).length))} |`, '');
+      }
+    }
+    // ---- cada carrossel, completo ----
+    L.push('## Todos os carrosséis, página por página', '');
+    rank.forEach((v) => {
+      L.push(`### #${v.num || ''} · ${xDe(v) != null ? xDe(v) + 'x' : 's/ desempenho'} · ${num(v.curtidas)} curtidas · ${num(v.comentarios)} coment. · ${v.nPaginas || (v.paginas || []).length} págs · ${dia(v.data)}`);
+      L.push(`Link: https://www.instagram.com/p/${v.codigo}/`, '');
+      if (v.descricao) L.push('**Legenda (completa):**', '~~~~text', String(v.descricao), '~~~~', '');
+      (v.paginas || []).forEach((p, k) => {
+        L.push(`**Página ${k + 1}**`);
+        if (p.estrutura && p.estrutura.length) p.estrutura.forEach((e) => L.push(`- *${NIVEIS[e.n] || e.n}:* ${e.t.replace(/\n/g, ' / ')}`));
+        else if (p.texto) L.push('~~~~text', p.texto, '~~~~');
+        else L.push(v.semOcr ? '- (texto não lido: modo só imagens)' : '- (sem texto lido nesta página)');
+        L.push('');
+      });
+    });
+    return L.join('\n');
+  }
+
   function txtHeadlines(itens) {
     const l = ['HEADLINES — uma por linha (nº · perfil · views · desempenho · headline)', 'Sem headline legível = a capa não tem frase que o OCR conseguiu ler; o texto bruto fica no arquivo .md.', ''];
     itens.forEach((v, i) => {
@@ -558,7 +649,7 @@ Formato: {"traducoes":[{"n":1,"pt":"..."}],"modelos":[{"nome":"...","descricao":
     return l.join('\n');
   }
 
-  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo, headlineLimpa, GRUPOS, ORDEM_GRUPOS, agruparLote, dividirLotes, mdBrutos, csvPosts, txtHeadlines, pedidoRelatorio, mdRelatorio, cru };
+  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo, headlineLimpa, GRUPOS, ORDEM_GRUPOS, agruparLote, dividirLotes, mdBrutos, csvPosts, txtHeadlines, hierarquiaPagina, mdCarrosseis, tituloDaPagina, pedidoRelatorio, mdRelatorio, cru };
   if (typeof module !== 'undefined' && module.exports) module.exports = AN;
   raiz.AN = AN;
 })(typeof window !== 'undefined' ? window : globalThis);

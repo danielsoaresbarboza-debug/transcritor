@@ -185,3 +185,38 @@
     } catch (e) {}
   };
 })();
+
+// ---------- navegar no Instagram por dentro do app: barra no topo ----------
+(function () {
+  var RES = /^(explore|reels|reel|p|tv|stories|direct|accounts|about|legal|developer|challenge|emails|web|sessions|privacy|terms|session|login|signup|oauth|nametag|lite|ar|create|your_activity|notifications)$/i;
+  function visivel() { try { return sessionStorage.getItem('tcVisivel') === '1'; } catch (e) { return false; } }
+  function perfilDaUrl() {
+    var m = location.pathname.match(/^\/([A-Za-z0-9._]{2,30})\/?(reels\/?|tagged\/?|saved\/?)?$/);
+    return m && !RES.test(m[1]) ? m[1].toLowerCase() : '';
+  }
+  function acao(t) { try { if (window.IGPonte && IGPonte.acao) IGPonte.acao(t); } catch (e) {} }
+  function montar() {
+    var b = document.getElementById('tc-barra');
+    if (!visivel()) { if (b) b.style.display = 'none'; return; }
+    if (!document.body) return;
+    if (!b) {
+      b = document.createElement('div');
+      b.id = 'tc-barra';
+      b.setAttribute('style', 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483647;display:flex;gap:8px;font:600 14px system-ui,sans-serif;');
+      var est = 'border:0;border-radius:999px;padding:11px 16px;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.35);font:inherit;';
+      var v = document.createElement('button'); v.id = 'tc-voltar'; v.textContent = '← Transcritor';
+      v.setAttribute('style', est + 'background:#1b1a22;color:#fff;');
+      v.onclick = function (e) { e.preventDefault(); e.stopPropagation(); acao('voltar'); };
+      var c = document.createElement('button'); c.id = 'tc-coletar';
+      c.setAttribute('style', est + 'background:linear-gradient(135deg,#ff7a3d,#ff3d6e);color:#fff;');
+      c.onclick = function (e) { e.preventDefault(); e.stopPropagation(); var n = perfilDaUrl(); if (n) acao('coletar:' + n); };
+      b.appendChild(v); b.appendChild(c);
+      document.body.appendChild(b);
+    }
+    b.style.display = 'flex';
+    var n = perfilDaUrl(), c2 = document.getElementById('tc-coletar');
+    if (c2) { c2.style.display = n ? '' : 'none'; c2.textContent = '⬇ Coletar @' + n; }
+  }
+  window.__tcBarra = function (sim) { try { sessionStorage.setItem('tcVisivel', sim ? '1' : '0'); } catch (e) {} montar(); };
+  setInterval(montar, 700);
+})();

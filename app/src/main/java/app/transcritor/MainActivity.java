@@ -415,7 +415,8 @@ public class MainActivity extends Activity {
             igVisivel = sim;
             web.setVisibility(sim ? android.view.View.GONE : android.view.View.VISIBLE);
             ig.getSettings().setBlockNetworkImage(!sim);
-            if (sim) Toast.makeText(this, "Página do Instagram. Toque em voltar para retornar.", Toast.LENGTH_LONG).show();
+            ig.evaluateJavascript("window.__tcBarra&&__tcBarra(" + sim + ")", null);
+            if (sim) Toast.makeText(this, "Instagram. Use ← Transcritor (ou voltar) para retornar.", Toast.LENGTH_SHORT).show();
             else js("window.aoEntrar && window.aoEntrar(" + logado() + ")");
         });
     }
@@ -458,6 +459,18 @@ public class MainActivity extends Activity {
     }
 
     class PonteIg {
+        /** Botões da barra do app dentro da página do Instagram. */
+        @JavascriptInterface
+        public void acao(String t) {
+            if (t == null) return;
+            if (t.equals("voltar")) mostrarIg(false);
+            else if (t.startsWith("coletar:")) {
+                String nome = t.substring(8).replaceAll("[^a-z0-9._]", "");
+                mostrarIg(false);
+                js("window.coletarDoIg && window.coletarDoIg(" + JSONObject.quote(nome) + ")");
+            }
+        }
+
         @JavascriptInterface
         public void dados(String texto) {
             js("window.igDados && window.igDados(" + JSONObject.quote(texto == null ? "" : texto) + ")");

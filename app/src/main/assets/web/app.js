@@ -88,8 +88,8 @@ function lembrar(v, perfil) {
     codigo: v.codigo, perfil, descricao: v.descricao || '', transcricao: v.transcricao || '',
     data: v.data || null, duracao: v.duracao || null, views: v.views || null, em: Date.now(),
     arquivo: nomeArq(v) || undefined,
-    tipo: v.tipo || undefined, capaTexto: v.capaTexto || undefined, headline: v.headline || AN.headlineLimpa(v.tipo === 'carrossel' ? ((v.paginas || [])[0] || {}).texto : v.capaTexto) || undefined, nPaginas: v.nPaginas || undefined,
-    paginas: v.tipo === 'carrossel' ? (v.paginas || []).map((p) => ({ texto: p.texto || '' })) : undefined,
+    tipo: v.tipo || undefined, capaTexto: v.capaTexto || undefined, headline: v.headline || (v.tipo === 'carrossel' ? AN.tituloDaPagina((v.paginas || [])[0]) : AN.headlineLimpa(v.capaTexto)) || undefined, nPaginas: v.nPaginas || undefined,
+    paginas: v.tipo === 'carrossel' ? (v.paginas || []).map((p) => ({ texto: p.texto || '', estrutura: p.estrutura || undefined })) : undefined, semOcr: v.semOcr || undefined,
     imgs: v.imgs && v.imgs.length ? v.imgs : undefined,
     curtidas: v.curtidas ?? undefined, comentarios: v.comentarios ?? undefined, compartilhamentos: v.compartilhamentos ?? undefined,
     audio: v.audio || undefined, coautores: v.coautores || undefined, desemp: v.desemp || undefined,
@@ -195,7 +195,7 @@ function atualizarConta() {
     : `<span>Sem conta conectada</span><button type="button" id="btn-entrar2">Entrar</button>`;
   const s = $('#btn-sair'); if (s) s.onclick = () => { A.sair(); atualizarConta(); aviso('Você saiu do Instagram'); };
   const e = $('#btn-entrar2'); if (e) e.onclick = () => A.entrar();
-  const v = $('#btn-ver-ig2'); if (v) v.onclick = () => { fecharFolhas(); A.igMostrar && A.igMostrar(true); };
+  const v = $('#btn-ver-ig2'); if (v) v.onclick = () => { fecharFolhas(); abrirInstagram(); };
 }
 $('#chip-conta').addEventListener('click', () => (A.logado() ? abrirFolha('f-ajustes') : A.entrar()));
 $('#btn-login').addEventListener('click', () => { fecharFolhas(); A.entrar(); });
@@ -1763,7 +1763,11 @@ async function processarCarrossel(v, passo, lerPaginas) {
     }
     if (!b) continue;
     arquivos.push({ nome: `pag-${pad2(k + 1)}.${extDe(b)}`, blob: b });
-    if (ocr && !pags[k].texto) pags[k].texto = await lerTexto(b);
+    if (ocr && !pags[k].texto && pref.lerTexto !== false) {
+      // com posição e tamanho de cada linha: separa título, subtítulo, texto e letra pequena
+      if (A.ocrBlocos) { const o = await lerOcrBlocos(b); const h = AN.hierarquiaPagina(o && !o.erro ? o : null); pags[k].texto = h.texto; pags[k].estrutura = h.estrutura.length ? h.estrutura : undefined; }
+      else pags[k].texto = await lerTexto(b);
+    }
   }
   if (!arquivos.length) throw new Error('Não consegui baixar as páginas');
   v.paginas = pags; v.nPaginas = pags.length;
@@ -2182,6 +2186,7 @@ async function exportarPacote(modo, sessao) {
     }
     passo('Montando o arquivo bruto…');
     const textos = [{ nome: 'brutos.md', blob: new Blob([brutosMd()], { type: 'text/markdown' }) }];
+    if (itens.some(ehCarr)) textos.push({ nome: 'carrosseis.md', blob: new Blob([AN.mdCarrosseis({ perfil: s.perfil, itens, geradoEm: Date.now() })], { type: 'text/markdown' }) });
     if (o.metricas) textos.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(itens, o)], { type: 'text/csv' }) });
     if (pref.enxuto === 's') textos.push({ nome: 'enxuto.md', blob: new Blob([gerarMdIA(s, itens.map((v, i) => ({ v, i })), {}, 1, 1)], { type: 'text/markdown' }) });
     if (o.insights) { const md = await relatorio(); if (md) textos.push({ nome: 'relatorio-ia.md', blob: new Blob([md], { type: 'text/markdown' }) }); }
@@ -3049,6 +3054,7 @@ async function exportarBaixados() {
     const md = partes.join('\n\n');
     const arqs = [{ nome: `${base}.md`, blob: new Blob([md], { type: 'text/markdown' }) }, { nome: `${base}.csv`, blob: new Blob([AN.csvPosts(todos, cfg.o)], { type: 'text/csv' }) }];
     if (cfg.o.headline) arqs.unshift({ nome: `${base}-lista.txt`, blob: new Blob([AN.txtHeadlines(todos)], { type: 'text/plain' }) });
+    if (todos.some((v) => v.tipo === 'carrossel')) arqs.push({ nome: `${base}-carrosseis.md`, blob: new Blob([AN.mdCarrosseis({ perfil: { nome: [...new Set(todos.filter((v) => v.tipo === 'carrossel').map((v) => v.perfil))].join(', @') }, itens: todos, geradoEm: Date.now() })], { type: 'text/markdown' }) });
     if (A.salvarEm) for (const a of arqs) A.salvarEm('arquivo', a.nome, a.blob.type, await blobB64(a.blob));
     const zip = await montarZip(arqs);
     if (A.binInicio) await enviarBinario(base + '.zip', 'application/zip', zip, true);
@@ -4259,3 +4265,22 @@ if (EH_PC) {
 pintarQtd(); pintarAjustes(); pintarPerfisInicio(); pintarResumoColeta(); atualizarConta(); pintarRecentes(); pintarAcomp(); pintarAbas(telaAtual);
 setTimeout(() => checarAtualizacao(false), 1500);
 restaurarSessao();
+
+
+// ================= ver o Instagram por dentro do app =================
+// Usa a mesma página do Instagram que o app usa para ler os perfis; por isso espera a leitura terminar.
+function abrirInstagram() {
+  if (!A.igMostrar) { aviso('Atualize o app para ver o Instagram aqui'); return; }
+  if (FILA.some((t) => t.estado === 'lendo')) { aviso('Espere a leitura do perfil terminar para navegar no Instagram'); return; }
+  A.toque();
+  A.igMostrar(true);
+}
+window.coletarDoIg = (nome) => {
+  if (!nome) return;
+  ir('inicio');
+  $('#in-perfil').value = nome;
+  aviso(`Coletando @${nome}…`);
+  setTimeout(() => $('#form-busca').requestSubmit(), 150);
+};
+$('#btn-instagram').addEventListener('click', abrirInstagram);
+$('#btn-ver-instagram').addEventListener('click', abrirInstagram);

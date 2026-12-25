@@ -91,6 +91,7 @@ function mostrarIg(sim) {
     else { vApp.setBounds({ x: 0, y: 0, width: w, height: h }); vApp.webContents.focus(); jsApp(`window.aoEntrar && window.aoEntrar(${logadoCache})`); }
   } catch (e) { log('erro mostrarIg', String(e && e.stack)); }
   vIg.webContents.setAudioMuted(!sim);
+  try { vIg.webContents.executeJavaScript(`window.__tcBarra&&__tcBarra(${!!sim})`).catch(() => {}); } catch (e) {}
   menu();
   janela.setTitle(sim ? 'Instagram · aperte Esc para voltar ao Transcritor' : 'Transcritor');
 }
@@ -175,6 +176,10 @@ ipcMain.on('ig', (e, tipo, a, b, c) => {
   if (tipo === 'dados') jsApp(`window.igDados && window.igDados(${q(a)})`);
   else if (tipo === 'estado') jsApp(`window.igEstadoPagina && window.igEstadoPagina(${q(a)})`);
   else if (tipo === 'resposta') jsApp(`window.igResposta && window.igResposta(${+a},${+b},${q(c)})`);
+  else if (tipo === 'acao') {
+    if (a === 'voltar') mostrarIg(false);
+    else if (String(a).startsWith('coletar:')) { const n = String(a).slice(8).replace(/[^a-z0-9._]/g, ''); mostrarIg(false); jsApp(`window.coletarDoIg && window.coletarDoIg(${q(n)})`); }
+  }
 });
 
 const IG_JS = (id, caminho) => `(function(){var h={'X-Requested-With':'XMLHttpRequest','X-ASBD-ID':'129477'};

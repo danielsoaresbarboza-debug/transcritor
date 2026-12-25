@@ -59,3 +59,18 @@ test('headline legível: tira o lixo do OCR e as chamadas, mantém a frase', () 
   assert.equal(AN.headlineLimpa('O Neymar não\né mais o mesmo'), 'O Neymar não é mais o mesmo');
   assert.equal(AN.headlineLimpa("E / ' / 4 WN by 4 E. E l [ é - l EO Clica aqui pra À assi"), '');
 });
+test('carrossel: separa título, subtítulo, texto e letra pequena sem perder linhas', () => {
+  const ocr = { linhas: [
+    { texto: '@perfil', x: 40, y: 40, w: 200, h: 22 },
+    { texto: 'COMO A NIKE', x: 80, y: 300, w: 900, h: 90 }, { texto: 'VIROU UM IMPÉRIO', x: 80, y: 400, w: 900, h: 90 },
+    { texto: 'A história', x: 80, y: 520, w: 800, h: 52 },
+    { texto: 'Em 1964 ele vendia tênis', x: 80, y: 640, w: 800, h: 36 }, { texto: 'no porta-malas.', x: 80, y: 682, w: 600, h: 36 },
+    { texto: 'Fonte: livro', x: 80, y: 1250, w: 300, h: 20 }] };
+  const h = AN.hierarquiaPagina(ocr);
+  assert.deepEqual(h.estrutura.map((e) => e.n), ['id', 'titulo', 'sub', 'texto', 'pequeno']);
+  assert.equal(h.estrutura[1].t, 'COMO A NIKE VIROU UM IMPÉRIO');
+  assert.equal(h.texto.split('\n').length, 7);
+  const md = AN.mdCarrosseis({ perfil: { nome: 'x' }, itens: [{ num: 1, codigo: 'A', tipo: 'carrossel', curtidas: 10, paginas: [h] }] });
+  assert.match(md, /COMO A NIKE VIROU UM IMPÉRIO/);
+  assert.match(md, /Fonte: livro/);
+});
