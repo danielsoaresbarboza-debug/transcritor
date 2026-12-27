@@ -96,7 +96,7 @@ public class MainActivity extends Activity {
         ig = new WebView(this);
         try { ig.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); } catch (Throwable ignored) { }
         web = new WebView(this);
-        web.setBackgroundColor(0xFF0E0E12);
+        web.setBackgroundColor(0xFF070C14);
         raiz.addView(ig, new FrameLayout.LayoutParams(-1, -1));
         raiz.addView(web, new FrameLayout.LayoutParams(-1, -1));
         setContentView(raiz);

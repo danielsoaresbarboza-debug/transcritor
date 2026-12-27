@@ -4381,3 +4381,18 @@ $('#lc-fechar').addEventListener('click', () => $('#link-copiado').classList.add
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(conferirLinkCopiado, 500); });
 addEventListener('focus', () => setTimeout(conferirLinkCopiado, 300));
 window.aoVoltarAoApp = () => setTimeout(conferirLinkCopiado, 300);
+
+
+// ================= tema do D27 (cor de destaque) =================
+// Vem do link (?tema=ciano, quando o D27 Studio abre o app) ou dos Ajustes.
+function aplicarTema(t) {
+  const ok = ['ciano', 'jade', 'violeta', 'coral', 'prata'];
+  if (ok.includes(t)) document.documentElement.dataset.tema = t; else delete document.documentElement.dataset.tema;
+  $$('#temas button').forEach((b) => b.classList.toggle('sel', b.dataset.t === (ok.includes(t) ? t : 'ambar')));
+}
+(() => {
+  const daUrl = new URLSearchParams(location.search).get('tema');
+  if (daUrl) { pref.tema = daUrl; salvarPref(); }
+  aplicarTema(pref.tema || 'ambar');
+})();
+$$('#temas button').forEach((b) => b.addEventListener('click', () => { A.toque(); pref.tema = b.dataset.t; salvarPref(); aplicarTema(b.dataset.t); }));

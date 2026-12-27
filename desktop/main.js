@@ -137,7 +137,7 @@ function criar() {
   const area = screen.getPrimaryDisplay().workAreaSize;
   let tam = { width: Math.max(900, Math.round(area.width * 0.9)), height: Math.max(640, Math.round(area.height * 0.9)) };
   try { tam = { ...tam, ...JSON.parse(fs.readFileSync(arqJanela, 'utf8')) }; } catch (e) {}
-  janela = new BaseWindow({ ...tam, minWidth: 380, minHeight: 560, title: 'Transcritor', backgroundColor: '#0E0E12' });
+  janela = new BaseWindow({ ...tam, minWidth: 380, minHeight: 560, title: 'Transcritor', backgroundColor: '#070C14' });
   if (tam.maximizada) janela.maximize();
   const guardarJanela = () => { try { const b = janela.getNormalBounds ? janela.getNormalBounds() : janela.getBounds(); fs.writeFileSync(arqJanela, JSON.stringify({ x: b.x, y: b.y, width: b.width, height: b.height, maximizada: janela.isMaximized() })); } catch (e) {} };
   janela.on('close', guardarJanela);

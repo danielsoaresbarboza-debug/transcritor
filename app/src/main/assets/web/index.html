@@ -6,7 +6,6 @@
 <title>Transcritor</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="estilo.css">
 </head>
 <body>
@@ -60,8 +59,8 @@
         <span>Coletar perfil</span>
         <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
       </button>
+      <button type="button" class="link centro" id="btn-ver-instagram" style="display:block;margin:10px auto 0">ou navegue no Instagram e colete de lá →</button>
     </form>
-    <button type="button" class="link centro" id="btn-ver-instagram" style="display:block;margin:10px auto 0">ou navegue no Instagram e colete de lá →</button>
 
     <div id="bloco-perfis-inicio" class="oculto">
       <div class="secao-titulo">Continuar de onde parou <button type="button" class="link" id="ver-todos-perfis">ver todos</button></div>
@@ -439,6 +438,15 @@
   <div class="alca"></div>
   <h2>Ajustes</h2>
   <div class="rotulo">Aparência</div>
+  <div class="rotulo-sub">Cor de destaque (a mesma do D27 Studio)</div>
+  <div class="temas" id="temas">
+    <button type="button" data-t="ambar" title="Âmbar" style="background:#FFBF00"></button>
+    <button type="button" data-t="ciano" title="Ciano" style="background:#43D7ED"></button>
+    <button type="button" data-t="jade" title="Jade" style="background:#55E7B5"></button>
+    <button type="button" data-t="violeta" title="Violeta" style="background:#B99BFF"></button>
+    <button type="button" data-t="coral" title="Coral" style="background:#FF9B88"></button>
+    <button type="button" data-t="prata" title="Prata" style="background:#C8D8EB"></button>
+  </div>
   <div class="segmentos" data-grupo="texto" aria-label="Tamanho do texto">
     <button type="button" data-v="p">Texto menor</button>
     <button type="button" data-v="n">Normal</button>

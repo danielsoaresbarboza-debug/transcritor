@@ -12,7 +12,7 @@
         <item name="android:colorPrimary">@color/fundo</item>
         <item name="android:colorAccent">@color/destaque</item>
     </style>
-    <color name="fundo">#0E0E12</color>
+    <color name="fundo">#070C14</color>
     <color name="destaque">#FF7A3D</color>
     <color name="icone_fundo">#16161C</color>
 </resources>
