@@ -105,6 +105,8 @@ function menu() {
       { label: 'Ferramentas do app', click: () => vApp.webContents.openDevTools({ mode: 'detach' }) },
       { label: 'Ferramentas do Instagram', click: () => vIg.webContents.openDevTools({ mode: 'detach' }) },
       { type: 'separator' }, { role: 'quit', label: 'Sair' }] }];
+  // no Mac, sem o menu Editar, Cmd+C / Cmd+V / Cmd+A não funcionam nos campos
+  if (process.platform === 'darwin') itens.splice(1, 0, { label: 'Editar', submenu: [{ role: 'undo', label: 'Desfazer' }, { role: 'redo', label: 'Refazer' }, { type: 'separator' }, { role: 'cut', label: 'Recortar' }, { role: 'copy', label: 'Copiar' }, { role: 'paste', label: 'Colar' }, { role: 'selectAll', label: 'Selecionar tudo' }] }, { label: 'Janela', submenu: [{ role: 'minimize', label: 'Minimizar' }, { role: 'zoom', label: 'Zoom' }, { role: 'togglefullscreen', label: 'Tela cheia' }] });
   Menu.setApplicationMenu(Menu.buildFromTemplate(itens));
 }
 async function conferirLogin() {
@@ -193,6 +195,7 @@ fetch(${JSON.stringify('/' + caminho)},{headers:h,credentials:'include'}).then(f
 
 // ---------- ponte do app (o que no Android é a classe Ponte) ----------
 const sinc = {
+  sistema: () => JSON.stringify({ os: process.platform, arch: process.arch }),
   googleEstado: () => { const c = gLer(); return JSON.stringify({ configurado: !!c.id, conectado: !!c.refresh, pc: true }); },
   googleConfig: (id, segredo) => { const c = gLer(); gGravar({ ...c, id: String(id || '').trim(), segredo: String(segredo || '').trim(), refresh: c.id === String(id || '').trim() ? c.refresh : undefined }); return true; },
   wifi: () => true,
@@ -426,7 +429,8 @@ const assinc = {
       const r = await net.fetch(url);
       if (!r.ok) throw new Error('GitHub ' + r.status);
       const total = +r.headers.get('content-length') || 0;
-      const destino = path.join(app.getPath('downloads'), `Transcritor-PC-${String(tag).replace(/[^0-9.]/g, '')}.exe`);
+      const mac = process.platform === 'darwin';
+      const destino = path.join(app.getPath('downloads'), `Transcritor-${mac ? 'Mac' : 'PC'}-${String(tag).replace(/[^0-9.]/g, '')}.${mac ? 'dmg' : 'exe'}`);
       const out = fs.createWriteStream(destino);
       const leitor = r.body.getReader();
       let feito = 0, ultimo = -1;
@@ -438,7 +442,7 @@ const assinc = {
         if (pct !== ultimo) { ultimo = pct; avisa('baixando', pct); }
       }
       await new Promise((ok) => out.end(ok));
-      avisa('instalando', 100, 'Abrindo o instalador…');
+      avisa('instalando', 100, process.platform === 'darwin' ? 'Abrindo: arraste o Transcritor para Aplicativos e substitua' : 'Abrindo o instalador…');
       const erro = await shell.openPath(destino);
       if (erro) throw new Error(erro);
       setTimeout(() => app.quit(), 1500);

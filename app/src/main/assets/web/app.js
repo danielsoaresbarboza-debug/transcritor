@@ -8,6 +8,8 @@ const A = window.Android || {
   salvar: () => '', compartilhar() {}, compartilharTexto() {}, colar: () => '', versao: () => 'web',
 };
 const EH_PC = !!(A.plataforma && A.plataforma() === 'pc');
+const SIS = (() => { try { return JSON.parse((A.sistema && A.sistema()) || '{}'); } catch (e) { return {}; } })();
+const EH_MAC = EH_PC && SIS.os === 'darwin';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -227,7 +229,7 @@ function pintarAjustes() {
   $('#mem-info').textContent = `${Object.keys(memoria).length} vídeos na memória · o arquivo leva os ${pref.limite} mais recentes`;
   $('#chk-gpu').checked = !!pref.gpu;
   $('#chk-gem-transc').checked = !!pref.gemTransc;
-  $('#versao').textContent = 'Transcritor ' + (A.versao ? A.versao() : '') + (EH_PC ? ' · Windows' : ' · Android') + ' · mesma versão no celular e no PC';
+  $('#versao').textContent = 'Transcritor ' + (A.versao ? A.versao() : '') + (EH_PC ? (EH_MAC ? ' · Mac' : ' · Windows') : ' · Android') + ' · mesma versão no celular e no PC';
 }
 $$('[data-grupo] button').forEach((b) => b.addEventListener('click', () => {
   const g = b.parentElement.dataset.grupo;
@@ -4293,7 +4295,8 @@ async function checarAtualizacao2(manual, atual) {
     let j = await lerPublicacoes(EH_PC ? REPO_API.replace('/latest', '?per_page=20') : REPO_API);
     if (EH_PC) j = (j || []).filter((x) => /^pc-/.test(x.tag_name)).sort((a, b) => (versaoMaior(a.tag_name.slice(3), b.tag_name.slice(3)) ? -1 : 1))[0] || {};
     const tag = String(j.tag_name || '').replace(/^(v|pc-)/, '');
-    const apk = (j.assets || []).find((x) => (EH_PC ? /(Instalar|Setup).*\.exe$/i.test(x.name) : /\.apk$/i.test(x.name))) || (EH_PC ? (j.assets || []).find((x) => /\.exe$/i.test(x.name) && !/port/i.test(x.name)) : null);
+    const arqMac = () => (j.assets || []).find((x) => /\.dmg$/i.test(x.name) && (SIS.arch === 'arm64' ? /arm64/i.test(x.name) : !/arm64/i.test(x.name)));
+    const apk = EH_MAC ? arqMac() : (j.assets || []).find((x) => (EH_PC ? /(Instalar|Setup).*\.exe$/i.test(x.name) : /\.apk$/i.test(x.name))) || (EH_PC ? (j.assets || []).find((x) => /\.exe$/i.test(x.name) && !/port/i.test(x.name)) : null);
     if (apk && versaoMaior(tag, atual)) {
       novaVersao = { tag, url: apk.browser_download_url };
       gravar('novaVersao', novaVersao);

@@ -64,3 +64,43 @@ jobs:
           body: |
             Versão para Windows. Baixe o **Transcritor-Setup** (instala) ou o **portátil** (abre sem instalar).
           files: desktop/dist/*.exe
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Numero da versao igual no celular e no PC (commits + 100)
+        run: echo "NUM=$(( $(git rev-list --count HEAD) + 100 ))" >> $GITHUB_ENV
+
+      - name: Baixar o modelo de voz para dentro do app
+        run: python3 scripts/baixar_modelo.py onnx-community/whisper-base app/src/main/assets/web/modelos
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Copiar as telas do app
+        run: |
+          rm -rf desktop/web
+          cp -r app/src/main/assets/web desktop/web
+
+      - name: Montar para Mac (Apple Silicon e Intel)
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm install --no-audit --no-fund
+          npm pkg set version=1.0.${{ env.NUM }}
+          npx electron-builder --mac dmg --arm64 --x64 --publish never
+
+      - name: Publicar junto com a versão de PC
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pc-1.0.${{ env.NUM }}
+          name: Transcritor para PC 1.0.${{ env.NUM }}
+          prerelease: true
+          make_latest: false
+          files: desktop/dist/*.dmg
