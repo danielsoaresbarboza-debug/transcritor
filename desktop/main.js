@@ -373,6 +373,20 @@ const assinc = {
     const r = await groqHttp('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + chave }, body: fd });
     jsApp(`window.groqResposta && window.groqResposta(${+id},${r.status},${q(r.corpo)})`);
   },
+  // Entrega ao Vertex (mesmo PC): anota em entregas.jsonl e avisa a Central em 127.0.0.1:42736.
+  // Se o Vertex estiver fechado, nada se perde: ele lê a pasta quando abrir.
+  avisarVertex: async (sub, json) => {
+    let ok = false, texto = '';
+    try {
+      const m = JSON.parse(String(json || '{}'));
+      const pasta = pastaSaida(sub);
+      m.caminho = pasta;
+      fs.appendFileSync(path.join(pastaSaida(), 'entregas.jsonl'), JSON.stringify(m) + '\n');
+      const r = await net.fetch('http://127.0.0.1:42736/transcriptex', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Transcriptex': '1' }, body: JSON.stringify(m), signal: AbortSignal.timeout(4000) });
+      ok = r.ok; texto = r.ok ? ((await r.json().catch(() => ({}))).texto || '') : (r.status === 404 ? 'sem-rota' : 'erro ' + r.status);
+    } catch (e) { texto = 'fechado'; }
+    jsApp(`window.aoVertex && window.aoVertex(${ok ? 'true' : 'false'},${q(texto)})`);
+  },
   googleEntrar: (id) => gEntrar(id),
   googleSair: () => { const c = gLer(); gAcesso = null; gGravar({ id: c.id, segredo: c.segredo }); },
   gapi: (id, metodo, url, cab, corpoB64) => gPedido(id, metodo, url, cab, corpoB64),

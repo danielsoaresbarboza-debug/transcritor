@@ -2146,6 +2146,28 @@ async function relatorioIA(s, itens, mosaicos) {
   }
 }
 // modo: tudo (zip com tudo), brutos, relatorio, capas, csv
+// ---------- entrega ao Vertex ----------
+// Cada coleta leva um manifesto.json (contrato "transcriptex-coleta/1"): o Vertex sabe o que chegou sem abrir os arquivos.
+function manifestoColeta(s, itens, arquivos, parcial) {
+  const carr = itens.filter(ehCarr), vid = itens.filter((v) => !ehCarr(v));
+  return {
+    contrato: 'transcriptex-coleta/1', app: 'Transcriptex', versao: (A.versao && A.versao()) || '', aparelho: EH_PC ? (EH_MAC ? 'Mac' : 'PC') : 'Android',
+    perfil: String((s.perfil && s.perfil.nome) || '').toLowerCase(), pasta: nomeArquivo(s).replace(/\.md$/, ''), criadoEm: new Date().toISOString(), parcial: !!parcial,
+    posts: itens.length, carrosseis: carr.length, videos: vid.length,
+    comTranscricao: vid.filter((v) => v.transcricao).length, comTextoDasPaginas: carr.filter((v) => (v.paginas || []).some((p) => p.texto)).length,
+    seguidores: (s.perfil && s.perfil.seguidores) || null,
+    arquivos, destinatarios: ['Argos', 'Astra', 'Lia'],
+  };
+}
+let vertexAvisado = 0;
+window.aoVertex = (ok, texto) => {
+  if (ok) aviso('Vertex recebeu a coleta' + (texto ? ': ' + texto : '. O Argos atualiza a ficha.'));
+  else if (texto === 'sem-rota' && Date.now() - vertexAvisado > 3600000) { vertexAvisado = Date.now(); aviso('Coleta anotada para o Vertex. Ele lê a pasta sozinho; o aviso direto chega com a próxima versão do Vertex.'); }
+};
+function entregarAoVertex(s, itens, arquivos, base, parcial) {
+  if (!A.avisarVertex) return;
+  try { A.avisarVertex(base, JSON.stringify(manifestoColeta(s, itens, arquivos, parcial))); } catch (e) {}
+}
 async function exportarPacote(modo, sessao) {
   if (typeof modo !== 'string') modo = 'tudo';
   const s = sessao || E.sessao;
@@ -2165,9 +2187,12 @@ async function exportarPacote(modo, sessao) {
       for (const v of its) { if (!(v.trechos && v.trechos.length)) { const r = await IDB.pegar(v.codigo).catch(() => null); if (r && r.trechos) v.trechos = r.trechos; } }
       const md = AN.mdBrutos({ perfil: s.perfil, itens: its, opcoes: { ...o, headline: false }, medianas: o.metricas ? s.medianas : null, lote: s.lote, geradoEm: Date.now(), parcial: true });
       const tx = [{ nome: 'brutos-textos.md', blob: new Blob([md], { type: 'text/markdown' }) }];
-      if (o.metricas) tx.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(its, { ...o, headline: false })], { type: 'text/csv' }) });
+      // o dados.csv sai sempre: é por ele que o Vertex encontra a coleta
+      tx.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(its, { ...o, headline: false })], { type: 'text/csv' }) });
+      tx.push({ nome: 'manifesto.json', blob: new Blob([JSON.stringify(manifestoColeta(s, its, tx.map((a) => a.nome).concat('manifesto.json'), true), null, 2)], { type: 'application/json' }) });
       if (A.salvarEm) for (const a of tx) A.salvarEm(base, a.nome, a.blob.type, await blobB64(a.blob));
       registrarDownload(s, its, 'textos', base, tx.map((a) => a.nome));
+      entregarAoVertex(s, its, tx.map((a) => a.nome), base, true);
       aviso(`Textos salvos em Downloads › Transcritor › ${base} (capas e prints vêm depois)`);
       return;
     }
@@ -2253,7 +2278,7 @@ async function exportarPacote(modo, sessao) {
     passo('Montando o arquivo bruto…');
     const textos = [{ nome: 'brutos.md', blob: new Blob([brutosMd()], { type: 'text/markdown' }) }];
     if (itens.some(ehCarr)) textos.push({ nome: 'carrosseis.md', blob: new Blob([AN.mdCarrosseis({ perfil: s.perfil, itens, geradoEm: Date.now() })], { type: 'text/markdown' }) });
-    if (o.metricas) textos.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(itens, o)], { type: 'text/csv' }) });
+    textos.push({ nome: 'dados.csv', blob: new Blob([AN.csvPosts(itens, o)], { type: 'text/csv' }) });
     if (pref.enxuto === 's') textos.push({ nome: 'enxuto.md', blob: new Blob([gerarMdIA(s, itens.map((v, i) => ({ v, i })), {}, 1, 1)], { type: 'text/markdown' }) });
     if (o.insights) { const md = await relatorio(); if (md) textos.push({ nome: 'relatorio-ia.md', blob: new Blob([md], { type: 'text/markdown' }) }); }
     if (o.insights && pref.gemini && capas.some((c) => ehCarr(c.v) && c.blob)) {
@@ -2261,9 +2286,12 @@ async function exportarPacote(modo, sessao) {
       const r = await visualCarrosseisIA(s, capas.filter((c) => ehCarr(c.v) && c.blob));
       if (r) textos.push({ nome: 'carrosseis-visual-ia.md', blob: new Blob([r], { type: 'text/markdown' }) });
     }
+    const nomesArq = [...textos.map((t) => t.nome), ...imgsCapas.map((a) => a.nome), ...arquivos.map((a) => a.nome), 'manifesto.json'];
+    textos.push({ nome: 'manifesto.json', blob: new Blob([JSON.stringify(manifestoColeta(s, itens, nomesArq, false), null, 2)], { type: 'application/json' }) });
     passo('Salvando…');
     const todos = [...textos, ...imgsCapas, ...arquivos];
     await salvar(todos);
+    entregarAoVertex(s, itens, nomesArq, base, false);
     registrarDownload(s, itens, 'tudo', base, [...textos.map((t) => t.nome), ...(imgsCapas.length ? [`capas/ (${imgsCapas.length})`] : []), ...(arquivos.length ? [`mosaicos por post (${arquivos.length})`] : [])]);
     await entregar(base + '.zip', 'application/zip', await montarZip(todos));
     s.resumoPacote = `${itens.length} posts · ${textos.map((t) => t.nome).join(', ')}`;
