@@ -496,7 +496,7 @@
   function ehRuido(t) {
     const tk = String(t || '').split(/\s+/).filter(Boolean);
     if (!tk.length) return true;
-    const boa = (w) => { const x = w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''); return /^\d+([.,:%x]\d*)?%?$/.test(x) || (/^[\p{L}]{2,}$/u.test(x) && /[aeiouáéíóúâêôãõàyAEIOUÁÉÍÓÚÂÊÔÃÕÀY]/.test(x) && (x.length > 2 || /^(é|e|o|a|os|as|um|de|da|do|em|no|na|se|eu|tu|ou|ai|aí|já|lá|só|me|te|nos|vc|ok|is|it|in|on|to|of|an|at|by|be|we|my|me|no|so|up|us|or|do)$/i.test(x)) && !/[a-z][A-Z]{2,}/.test(x)); };
+    const boa = (w) => { const x = w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''); return /^\d+([.,:%x]\d*)?%?$/.test(x) || /^[aeoéàyiAEOÉÀYI]$/.test(x) || (/^[\p{L}]{2,}(-[\p{L}]{2,})*$/u.test(x) && /[aeiouáéíóúâêôãõàyAEIOUÁÉÍÓÚÂÊÔÃÕÀY]/.test(x) && (x.length > 2 || /^(é|e|o|a|os|as|um|de|da|do|em|no|na|se|eu|tu|ou|ai|aí|já|lá|só|me|te|nos|vc|ok|is|it|in|on|to|of|an|at|by|be|we|my|me|no|so|up|us|or|do)$/i.test(x)) && !/[a-z][A-Z]{2,}/.test(x)); };
     const n = tk.filter(boa).length, longas = tk.filter((w) => /[\p{L}]{3,}/u.test(w) && boa(w)).length;
     return n / tk.length < 0.6 || longas < 1;
   }
@@ -605,9 +605,9 @@
         L.push(`**Página ${k + 1}**`);
         const est = (p.estrutura || []).filter((e) => e.n !== 'ruido' && !ehRuido(e.t));
         if (est.length) est.forEach((e) => L.push(`- *${NIVEIS[e.n] || e.n}:* ${e.t.replace(/\n/g, ' / ')}`));
+        else if (p.texto && !(p.estrutura || []).length) L.push('~~~~text', p.texto, '~~~~');
+        else L.push(v.semOcr ? '- (texto não lido: modo só imagens)' : '- (sem texto legível nesta página)');
         if (p.visual) L.push(`- *Visual (medido):* ${descVisual(p.visual)}`);
-        else if (p.texto) L.push('~~~~text', p.texto, '~~~~');
-        else L.push(v.semOcr ? '- (texto não lido: modo só imagens)' : '- (sem texto lido nesta página)');
         L.push('');
       });
     });
