@@ -74,3 +74,15 @@ test('carrossel: separa título, subtítulo, texto e letra pequena sem perder li
   assert.match(md, /COMO A NIKE VIROU UM IMPÉRIO/);
   assert.match(md, /Fonte: livro/);
 });
+test('carrossel: ruído de foto sai da leitura organizada, mas fica no bruto', () => {
+  assert.equal(AN.ehRuido('= | ) FE'), true);
+  assert.equal(AN.ehRuido('NN ——— ssS,'), true);
+  assert.equal(AN.ehRuido('O novo atleta hibrido'), false);
+  const h = AN.hierarquiaPagina({ linhas: [{ texto: 'COMO A NIKE VENCEU', x: 0, y: 100, w: 900, h: 90 }, { texto: '= | ) FE', x: 0, y: 300, w: 200, h: 40 }, { texto: 'Em 1964 ele vendia tênis', x: 0, y: 400, w: 800, h: 40 }] });
+  assert.equal(h.texto.split('\n').length, 3);
+  const md = AN.mdCarrosseis({ perfil: { nome: 'x' }, itens: [{ num: 1, codigo: 'A', tipo: 'carrossel', curtidas: 1, paginas: [h] }] });
+  assert.doesNotMatch(md, /= \| \) FE/);
+  const ia = AN.mdCarrosseisIA({ perfil: { nome: 'x' }, itens: [{ codigo: 'A', tipo: 'carrossel', curtidas: 5, paginasIA: [{ niveis: [{ n: 'titulo', t: 'Como a Nike venceu' }], imagem: 'foto de um tênis' }] }] });
+  assert.match(ia, /\*Título:\* Como a Nike venceu/);
+  assert.match(ia, /Imagem \(IA\):\* foto de um tênis/);
+});

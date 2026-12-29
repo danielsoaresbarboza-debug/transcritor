@@ -3162,6 +3162,66 @@ async function exportarBaixados() {
   } catch (e) { aviso('Não consegui exportar: ' + ((e && e.message) || 'erro')); }
   finally { pintarPainelBx(); }
 }
+// ---------- reler carrosséis com IA (Gemini olha a imagem de cada página) ----------
+// Para quando o OCR veio com ruído de foto. Guarda em memoria[c].paginasIA e gera carrosseis-ia.md (arquivo separado: é leitura da IA).
+async function imgParaIA(blob, max = 1100) {
+  const bm = await createImageBitmap(blob);
+  const k = Math.min(1, max / Math.max(bm.width, bm.height));
+  const cv = document.createElement('canvas'); cv.width = Math.round(bm.width * k); cv.height = Math.round(bm.height * k);
+  cv.getContext('2d').drawImage(bm, 0, 0, cv.width, cv.height);
+  const b = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.82));
+  return blobB64(b);
+}
+let relendo = false;
+async function relerCarrosseisIA() {
+  if (relendo) { relendo = false; aviso('Vou parar depois deste carrossel'); return; }
+  if (!pref.gemini) { aviso('Coloque a chave do Gemini (grátis) em Ajustes para reler os carrosséis'); return; }
+  const cods = (BX.sel.size ? [...BX.sel] : BX.lista.map((x) => x.m.codigo)).filter((c) => memoria[c] && memoria[c].tipo === 'carrossel');
+  if (!cods.length) { aviso('Nenhum carrossel na lista. Filtre por Carrosséis ou marque alguns.'); return; }
+  const falta = cods.filter((c) => !memoria[c].paginasIA);
+  const b = $('#bx-reler');
+  relendo = true;
+  let feitos = 0, semImg = 0, erro = '';
+  try {
+    for (const c of falta) {
+      if (!relendo) break;
+      b.innerHTML = `<span>Relendo ${feitos + 1}/${falta.length}… (toque para parar)</span>`;
+      const r = await IDB.pegar(c).catch(() => null);
+      const pags = ((r && r.arquivos) || []).filter((a) => /^pag-/.test(a.nome) && a.blob).sort((x, y) => x.nome.localeCompare(y.nome)).slice(0, 20);
+      if (!pags.length) { semImg++; continue; }
+      const imgs = []; for (const a of pags) imgs.push(await imgParaIA(a.blob));
+      const pedido = `As ${imgs.length} imagens são as páginas de UM carrossel do Instagram, na ordem (página 1 = primeira imagem).
+Para CADA página, transcreva EXATAMENTE todo o texto escrito que aparece nela, na ordem de leitura, sem corrigir, traduzir, resumir nem completar. Ignore letras soltas que façam parte de uma foto ou desenho (placas, roupas, logos ao fundo), mas mantenha @ e créditos escritos na arte.
+Separe cada trecho pelo tamanho visual da letra: "titulo" (a maior), "sub" (destaque menor), "texto" (corpo), "pequeno" (rodapé, crédito, fonte).
+Descreva a imagem da página em até 20 palavras (o que aparece, tipo: foto, ilustração, print, só texto).
+Na capa (página 1), diga também o tipo, a composição e a tipografia.
+Responda só JSON: {"paginas":[{"n":1,"niveis":[{"n":"titulo","t":"..."}],"imagem":"..."}],"capa":{"tipo":"...","composicao":"...","tipografia":"..."}}`;
+      let j;
+      try { j = await geminiChat('Você transcreve textos de imagens com fidelidade total, palavra por palavra, e responde só JSON válido.', pedido, 8000, imgs); }
+      catch (e) { erro = (e && e.message) || 'erro'; if (/limite|quota|429|RESOURCE/i.test(erro)) break; continue; }
+      const ps = ((j && j.paginas) || []).map((p) => ({ niveis: (p.niveis || []).filter((e) => e && e.t).map((e) => ({ n: ['titulo', 'sub', 'texto', 'pequeno'].includes(e.n) ? e.n : 'texto', t: String(e.t) })), imagem: p.imagem ? String(p.imagem) : '' }));
+      if (!ps.length) continue;
+      memoria[c].paginasIA = ps; memoria[c].visualIA = j.capa || undefined; memoria[c].iaLidoEm = Date.now();
+      feitos++;
+      if (feitos % 5 === 0) salvarMemoria();
+    }
+  } finally {
+    relendo = false; salvarMemoria();
+    b.innerHTML = '<span>🔎 Reler carrosséis com IA</span>';
+  }
+  // arquivo com todos os que já foram relidos (os de antes e os de agora)
+  const its = cods.map((c) => ({ ...memoria[c] })).filter((v) => v.paginasIA);
+  if (its.length) {
+    const perfis = [...new Set(its.map((v) => v.perfil))];
+    const nome = `carrosseis-ia-${perfis.length === 1 ? perfis[0] : 'varios'}-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}.md`;
+    const md = AN.mdCarrosseisIA({ perfil: { nome: perfis.join(', @') }, itens: its, ia: 'Gemini', geradoEm: Date.now() });
+    const blob = new Blob([md], { type: 'text/markdown' });
+    if (A.salvarEm) A.salvarEm('arquivo', nome, blob.type, await blobB64(blob));
+    else { const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = nome; el.click(); }
+  }
+  aviso(`${feitos} carrosséis relidos agora · ${its.length} no arquivo (Downloads › Transcritor › arquivo)` + (semImg ? ` · ${semImg} sem as imagens das páginas neste aparelho` : '') + (erro ? ` · parei: ${erro.slice(0, 80)}` : ''));
+}
+$('#bx-reler').addEventListener('click', () => { A.toque(); relerCarrosseisIA(); });
 let bxTimer = null;
 $('#in-bx').addEventListener('input', () => { clearTimeout(bxTimer); bxTimer = setTimeout(() => { BX.termo = $('#in-bx').value; BX.limite = 200; pintarBaixados(); }, 250); });
 $('#bx-perfil').addEventListener('change', (e) => { BX.perfil = e.target.value; BX.limite = 200; pintarBaixados(); });

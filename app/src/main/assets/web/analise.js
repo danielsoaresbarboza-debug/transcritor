@@ -492,6 +492,14 @@
   // titulo = letra bem maior que a média da página · sub = um pouco maior · texto = corpo · pequeno = notas, créditos · id = @ e links
   // Nenhuma linha é descartada: todas as linhas do OCR vão para algum nível, na ordem em que aparecem.
   const NIVEIS = { titulo: 'Título', sub: 'Subtítulo', texto: 'Texto', pequeno: 'Letra pequena', id: '@ / link' };
+  // linha que o OCR tirou de foto ou desenho: poucas palavras de verdade ("= | ) FE", "NN ——— ssS,"). Fica no texto bruto, sai da leitura organizada.
+  function ehRuido(t) {
+    const tk = String(t || '').split(/\s+/).filter(Boolean);
+    if (!tk.length) return true;
+    const boa = (w) => { const x = w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''); return /^\d+([.,:%x]\d*)?%?$/.test(x) || (/^[\p{L}]{2,}$/u.test(x) && /[aeiouáéíóúâêôãõàyAEIOUÁÉÍÓÚÂÊÔÃÕÀY]/.test(x) && (x.length > 2 || /^(é|e|o|a|os|as|um|de|da|do|em|no|na|se|eu|tu|ou|ai|aí|já|lá|só|me|te|nos|vc|ok|is|it|in|on|to|of|an|at|by|be|we|my|me|no|so|up|us|or|do)$/i.test(x)) && !/[a-z][A-Z]{2,}/.test(x)); };
+    const n = tk.filter(boa).length, longas = tk.filter((w) => /[\p{L}]{3,}/u.test(w) && boa(w)).length;
+    return n / tk.length < 0.6 || longas < 1;
+  }
   function hierarquiaPagina(ocr) {
     const linhas = ((ocr && ocr.linhas) || []).map((l) => ({ ...l, texto: String(l.texto || '').replace(/\s+/g, ' ').trim() })).filter((l) => l.texto);
     if (!linhas.length) return { texto: '', estrutura: [] };
@@ -509,7 +517,7 @@
     const est = [];
     let ant = null;
     for (const l of ord) {
-      const n = nivel(l);
+      const n = ehRuido(l.texto) && !ehId(l.texto) ? 'ruido' : nivel(l);
       const ult = est[est.length - 1];
       const perto = ant && (l.y - (ant.y + ant.h)) < Math.max(l.h, ant.h) * 1.3;
       if (ult && ult.n === n && perto) ult.t += (n === 'titulo' || n === 'sub' ? ' ' : '\n') + l.texto;
@@ -518,7 +526,7 @@
     }
     return { texto: bruto, estrutura: est };
   }
-  const tituloDaPagina = (p) => { const e = (p && p.estrutura) || []; const t = e.find((x) => x.n === 'titulo') || e.find((x) => x.n === 'sub') || e.find((x) => x.n === 'texto'); return t ? t.t.replace(/\s+/g, ' ').trim() : String((p && p.texto) || '').split('\n')[0] || ''; };
+  const tituloDaPagina = (p) => { const e = ((p && p.estrutura) || []).filter((x) => x.n !== 'ruido' && !ehRuido(x.t)); const t = e.find((x) => x.n === 'titulo') || e.find((x) => x.n === 'sub') || e.find((x) => x.n === 'texto'); return t ? t.t.replace(/\s+/g, ' ').trim() : String((p && p.texto) || '').split('\n')[0] || ''; };
   const nPal = (t) => (String(t || '').match(/[\p{L}\p{N}]+/gu) || []).length;
 
   // um .md com todos os carrosséis: ranking, padrões medidos (sem IA) e o texto de cada página
@@ -595,10 +603,32 @@
       if (v.descricao) L.push('**Legenda (completa):**', '~~~~text', String(v.descricao), '~~~~', '');
       (v.paginas || []).forEach((p, k) => {
         L.push(`**Página ${k + 1}**`);
-        if (p.estrutura && p.estrutura.length) p.estrutura.forEach((e) => L.push(`- *${NIVEIS[e.n] || e.n}:* ${e.t.replace(/\n/g, ' / ')}`));
+        const est = (p.estrutura || []).filter((e) => e.n !== 'ruido' && !ehRuido(e.t));
+        if (est.length) est.forEach((e) => L.push(`- *${NIVEIS[e.n] || e.n}:* ${e.t.replace(/\n/g, ' / ')}`));
         if (p.visual) L.push(`- *Visual (medido):* ${descVisual(p.visual)}`);
         else if (p.texto) L.push('~~~~text', p.texto, '~~~~');
         else L.push(v.semOcr ? '- (texto não lido: modo só imagens)' : '- (sem texto lido nesta página)');
+        L.push('');
+      });
+    });
+    return L.join('\n');
+  }
+
+  // texto relido pela IA olhando as imagens das páginas: arquivo separado, é leitura da IA
+  function mdCarrosseisIA(o) {
+    const its = (o.itens || []).filter((v) => v.tipo === 'carrossel' && v.paginasIA);
+    const num = (x) => (x == null ? '-' : Number(x).toLocaleString('pt-BR'));
+    const L = [`# Carrosséis de @${(o.perfil && o.perfil.nome) || ''}: texto relido pela IA`, '', `${its.length} carrosséis · lidos por ${o.ia || 'IA'} olhando a imagem de cada página · gerado em ${new Date(o.geradoEm || Date.now()).toLocaleString('pt-BR')}`, '',
+      'A IA transcreveu o texto que aparece em cada página, na ordem de leitura, sem corrigir nem traduzir, e separou pelo tamanho da letra. A descrição da imagem é dela. Confira na pasta paginas/ quando algo parecer estranho. O OCR original continua no carrosseis.md.', ''];
+    its.slice().sort((a, b) => (b.curtidas || 0) - (a.curtidas || 0)).forEach((v) => {
+      L.push(`## @${v.perfil || ''} · ${num(v.curtidas)} curtidas · ${num(v.comentarios)} coment. · ${v.paginasIA.length} págs · ${v.data ? new Date(v.data * 1000).toISOString().slice(0, 10) : '-'}`, `Link: https://www.instagram.com/p/${v.codigo}/`, '');
+      if (v.visualIA) L.push(`**Capa (IA):** ${[v.visualIA.tipo, v.visualIA.composicao, v.visualIA.tipografia].filter(Boolean).join(' · ')}`, '');
+      v.paginasIA.forEach((p, k) => {
+        L.push(`**Página ${k + 1}**`);
+        (p.niveis || []).forEach((e) => L.push(`- *${NIVEIS[e.n] || e.n}:* ${String(e.t || '').replace(/\n/g, ' / ')}`));
+        if (!(p.niveis || []).length && p.texto) L.push('~~~~text', p.texto, '~~~~');
+        if (!(p.niveis || []).length && !p.texto) L.push('- (sem texto na página)');
+        if (p.imagem) L.push(`- *Imagem (IA):* ${p.imagem}`);
         L.push('');
       });
     });
@@ -675,7 +705,7 @@ Formato: {"traducoes":[{"n":1,"pt":"..."}],"modelos":[{"nome":"...","descricao":
     return l.join('\n');
   }
 
-  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo, headlineLimpa, GRUPOS, ORDEM_GRUPOS, agruparLote, dividirLotes, mdBrutos, csvPosts, txtHeadlines, hierarquiaPagina, mdCarrosseis, tituloDaPagina, pedidoRelatorio, mdRelatorio, cru };
+  const AN = { umaLinha, palavras, mediana, classificarTextoCapa, reclassificarPorPerfil, limparHeadline, calcularDesempenho, FORMULA, categoriasHeadline, migrarRegistro, relatorioQualidade, csvDe, COLUNAS, mdResumo, headlineLimpa, GRUPOS, ORDEM_GRUPOS, agruparLote, dividirLotes, mdBrutos, csvPosts, txtHeadlines, hierarquiaPagina, mdCarrosseis, mdCarrosseisIA, tituloDaPagina, ehRuido, pedidoRelatorio, mdRelatorio, cru };
   if (typeof module !== 'undefined' && module.exports) module.exports = AN;
   raiz.AN = AN;
 })(typeof window !== 'undefined' ? window : globalThis);
