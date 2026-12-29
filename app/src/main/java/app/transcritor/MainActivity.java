@@ -416,7 +416,7 @@ public class MainActivity extends Activity {
             web.setVisibility(sim ? android.view.View.GONE : android.view.View.VISIBLE);
             ig.getSettings().setBlockNetworkImage(!sim);
             ig.evaluateJavascript("window.__tcBarra&&__tcBarra(" + sim + ")", null);
-            if (sim) Toast.makeText(this, "Instagram. Use ← Transcritor (ou voltar) para retornar.", Toast.LENGTH_SHORT).show();
+            if (sim) Toast.makeText(this, "Instagram. Use ← Transcriptex (ou voltar) para retornar.", Toast.LENGTH_SHORT).show();
             else js("window.aoEntrar && window.aoEntrar(" + logado() + ")");
         });
     }

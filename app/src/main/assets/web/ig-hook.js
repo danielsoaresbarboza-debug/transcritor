@@ -204,7 +204,7 @@
       b.id = 'tc-barra';
       b.setAttribute('style', 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483647;display:flex;gap:8px;font:600 14px Segoe UI,system-ui,sans-serif;');
       var est = 'border:0;border-radius:999px;padding:11px 16px;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.35);font:inherit;';
-      var v = document.createElement('button'); v.id = 'tc-voltar'; v.textContent = '← Transcritor';
+      var v = document.createElement('button'); v.id = 'tc-voltar'; v.textContent = '← Transcriptex';
       v.setAttribute('style', est + 'background:#101926;color:#EEF3F8;border:1px solid #5E7590;');
       v.onclick = function (e) { e.preventDefault(); e.stopPropagation(); acao('voltar'); };
       var c = document.createElement('button'); c.id = 'tc-coletar';

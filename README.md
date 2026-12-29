@@ -1,4 +1,6 @@
-# Transcritor
+# Transcriptex
+
+Antes se chamava Transcritor. O arquivo, a pasta em Downloads e a pasta no Drive continuam com o nome antigo, para nada se perder.
 
 App Android que transforma os vídeos de um perfil do Instagram em texto.
 

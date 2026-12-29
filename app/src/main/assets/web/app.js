@@ -229,7 +229,7 @@ function pintarAjustes() {
   $('#mem-info').textContent = `${Object.keys(memoria).length} vídeos na memória · o arquivo leva os ${pref.limite} mais recentes`;
   $('#chk-gpu').checked = !!pref.gpu;
   $('#chk-gem-transc').checked = !!pref.gemTransc;
-  $('#versao').textContent = 'Transcritor ' + (A.versao ? A.versao() : '') + (EH_PC ? (EH_MAC ? ' · Mac' : ' · Windows') : ' · Android') + ' · mesma versão no celular e no PC';
+  $('#versao').textContent = 'Transcriptex ' + (A.versao ? A.versao() : '') + (EH_PC ? (EH_MAC ? ' · Mac' : ' · Windows') : ' · Android') + ' · mesma versão no celular e no PC';
 }
 $$('[data-grupo] button').forEach((b) => b.addEventListener('click', () => {
   const g = b.parentElement.dataset.grupo;
@@ -2959,7 +2959,7 @@ $('#btn-hl-ia').addEventListener('click', async () => {
       }
       // transcrição, se este post já foi transcrito no app (camada separada)
       const m = memoria[r.codigo];
-      r.transcricao = m && m.transcricao ? { texto: m.transcricao, status: 'disponivel', fonte: 'transcrição feita no Transcritor' } : { texto: null, status: 'nao_coletada' };
+      r.transcricao = m && m.transcricao ? { texto: m.transcricao, status: 'disponivel', fonte: 'transcrição feita no Transcriptex' } : { texto: null, status: 'nao_coletada' };
       if (r.legenda && r.legenda.texto) arquivos.push({ nome: `legendas/${num(i)}-${r.codigo}.txt`, blob: new Blob([r.legenda.texto], { type: 'text/plain' }) });
       if (r.transcricao.texto) arquivos.push({ nome: `transcricoes/${num(i)}-${r.codigo}.txt`, blob: new Blob([r.transcricao.texto], { type: 'text/plain' }) });
     }
@@ -3163,7 +3163,7 @@ $('#bk-arquivo').addEventListener('change', async (e) => {
   if (!f) return;
   try {
     const j = JSON.parse(await f.text());
-    if (!j || !j.transcritor || !j.memoria) throw new Error('não é um arquivo do Transcritor');
+    if (!j || !j.transcritor || !j.memoria) throw new Error('não é um arquivo do Transcriptex');
     let novos = 0;
     for (const [k, v] of Object.entries(j.memoria)) if (!memoria[k] || (v.em || 0) > (memoria[k].em || 0)) { if (!memoria[k]) novos++; memoria[k] = v; }
     for (const [k, v] of Object.entries((j.registro || {}).posts || {})) if (!registro.posts[k] || (v.em || 0) > (registro.posts[k].em || 0)) registro.posts[k] = v;
@@ -4321,8 +4321,8 @@ $('#at-btn').addEventListener('click', () => {
 window.aoAtualizacao = (estado, pct, msg) => {
   const sub = $('#at-sub'), btn = $('#at-btn');
   if (estado === 'baixando') { sub.textContent = `Baixando a versão nova… ${pct >= 0 ? pct + '%' : ''}`; }
-  else if (estado === 'permissao') { sub.textContent = 'Permita “Instalar apps desconhecidos” para o Transcritor, volte e toque em Atualizar de novo.'; btn.disabled = false; btn.textContent = 'Atualizar'; }
-  else if (estado === 'instalando' && EH_PC) { sub.textContent = 'Abrindo o instalador… o Transcritor fecha e volta atualizado, com seus dados.'; }
+  else if (estado === 'permissao') { sub.textContent = 'Permita “Instalar apps desconhecidos” para o Transcriptex, volte e toque em Atualizar de novo.'; btn.disabled = false; btn.textContent = 'Atualizar'; }
+  else if (estado === 'instalando' && EH_PC) { sub.textContent = 'Abrindo o instalador… o Transcriptex fecha e volta atualizado, com seus dados.'; }
   else if (estado === 'instalando') { sub.textContent = 'Confirme a instalação na tela do Android.'; btn.disabled = false; btn.textContent = 'Instalar'; }
   else if (estado === 'erro') { sub.textContent = 'Não deu para baixar: ' + (msg || 'erro') + '. Tente de novo.'; btn.disabled = false; btn.textContent = 'Tentar de novo'; }
 };

@@ -93,12 +93,12 @@ function mostrarIg(sim) {
   vIg.webContents.setAudioMuted(!sim);
   try { vIg.webContents.executeJavaScript(`window.__tcBarra&&__tcBarra(${!!sim})`).catch(() => {}); } catch (e) {}
   menu();
-  janela.setTitle(sim ? 'Instagram · aperte Esc para voltar ao Transcritor' : 'Transcritor');
+  janela.setTitle(sim ? 'Instagram · aperte Esc para voltar ao Transcriptex' : 'Transcriptex');
 }
 function menu() {
   const itens = igVisivel
-    ? [{ label: '← Voltar ao Transcritor (Esc)', click: () => mostrarIg(false) }]
-    : [{ label: 'Transcritor', submenu: [
+    ? [{ label: '← Voltar ao Transcriptex (Esc)', click: () => mostrarIg(false) }]
+    : [{ label: 'Transcriptex', submenu: [
       { label: 'Abrir pasta Downloads › Transcritor', click: () => shell.openPath(pastaSaida()) },
       { label: 'Mostrar a página do Instagram', click: () => mostrarIg(true) },
       { label: 'Gravar diagnóstico do Instagram', click: () => diagnostico() },
@@ -137,7 +137,7 @@ function criar() {
   const area = screen.getPrimaryDisplay().workAreaSize;
   let tam = { width: Math.max(900, Math.round(area.width * 0.9)), height: Math.max(640, Math.round(area.height * 0.9)) };
   try { tam = { ...tam, ...JSON.parse(fs.readFileSync(arqJanela, 'utf8')) }; } catch (e) {}
-  janela = new BaseWindow({ ...tam, minWidth: 380, minHeight: 560, title: 'Transcritor', backgroundColor: '#070C14' });
+  janela = new BaseWindow({ ...tam, minWidth: 380, minHeight: 560, title: 'Transcriptex', backgroundColor: '#070C14' });
   if (tam.maximizada) janela.maximize();
   const guardarJanela = () => { try { const b = janela.getNormalBounds ? janela.getNormalBounds() : janela.getBounds(); fs.writeFileSync(arqJanela, JSON.stringify({ x: b.x, y: b.y, width: b.width, height: b.height, maximizada: janela.isMaximized() })); } catch (e) {} };
   janela.on('close', guardarJanela);
@@ -286,7 +286,7 @@ function gEntrar(id) {
     const codigo = u.searchParams.get('code');
     const ok = codigo && u.searchParams.get('state') === estado;
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(`<html><body style="font-family:sans-serif;padding:40px;background:#111;color:#eee"><h2>${ok ? 'Pronto! Pode voltar ao Transcritor.' : 'Não deu certo. Volte ao Transcritor e tente de novo.'}</h2></body></html>`);
+    res.end(`<html><body style="font-family:sans-serif;padding:40px;background:#111;color:#eee"><h2>${ok ? 'Pronto! Pode voltar ao Transcriptex.' : 'Não deu certo. Volte ao Transcritor e tente de novo.'}</h2></body></html>`);
     terminou = true; srv.close();
     if (!ok) { responder(false, u.searchParams.get('error') || 'login cancelado'); return; }
     try {
@@ -339,7 +339,7 @@ const assinc = {
   igRolarVolta: () => jsIg('window.scrollBy(0,-2500);setTimeout(function(){window.scrollTo(0,document.body.scrollHeight);window.__tcVarre&&__tcVarre();},700);'),
   igPedirEstado: () => jsIg('window.__tcVarre&&__tcVarre();window.__tcEstado&&__tcEstado();'),
   igFetch: (id, caminho) => jsIg(IG_JS(id, caminho)),
-  aviso: (t) => { try { new Notification({ title: 'Transcritor', body: String(t) }).show(); } catch (e) {} },
+  aviso: (t) => { try { new Notification({ title: 'Transcriptex', body: String(t) }).show(); } catch (e) {} },
   toque: () => {},
   manterTelaLigada: (sim) => {
     if (sim && bloqueioTela == null) bloqueioTela = powerSaveBlocker.start('prevent-app-suspension');
@@ -477,4 +477,4 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.whenReady().then(() => { servidor(); criar(); });
 app.on('window-all-closed', () => app.quit());
-process.on('uncaughtException', (e) => { log('exceção', String(e && e.stack || e)); try { dialog.showErrorBox('Transcritor', String(e && e.stack || e)); } catch (x) {} });
+process.on('uncaughtException', (e) => { log('exceção', String(e && e.stack || e)); try { dialog.showErrorBox('Transcriptex', String(e && e.stack || e)); } catch (x) {} });

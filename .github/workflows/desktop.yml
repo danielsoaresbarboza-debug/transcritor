@@ -58,7 +58,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: pc-1.0.${{ env.NUM }}
-          name: Transcritor para PC 1.0.${{ env.NUM }}
+          name: Transcriptex para PC 1.0.${{ env.NUM }}
           prerelease: true
           make_latest: false
           body: |
@@ -100,7 +100,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: pc-1.0.${{ env.NUM }}
-          name: Transcritor para PC 1.0.${{ env.NUM }}
+          name: Transcriptex para PC 1.0.${{ env.NUM }}
           prerelease: true
           make_latest: false
           files: desktop/dist/*.dmg
